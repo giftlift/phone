@@ -137,26 +137,43 @@
   var pc = null, localStream = null, incomingOffer = null, remotePeerId = null, mqttWs = null, wakeLock = null;
   async function requestWakeLock() { if ('wakeLock' in navigator) { try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {} } }
   async function releaseWakeLock() { if (wakeLock) { await wakeLock.release().catch(function() {}); wakeLock = null; } }
-  var audioCtx = null, toneInterval = null;
-  function startTone(type) {
-    stopTone();
+    var audioCtx = null, toneInterval = null, vibInterval = null;
+  function unlockAudio() {
     var Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return;
-    audioCtx = new Ctx();
+    if (!audioCtx) audioCtx = new Ctx();
+    if (audioCtx.state === 'suspended') audioCtx.resume().catch(function() {});
+  }
+  document.addEventListener('pointerdown', unlockAudio, { once: true });
+
+  function startTone(type) {
+    stopTone();
+    unlockAudio();
+    if (type === 'ring' && navigator.vibrate) {
+      navigator.vibrate(Array.of(500, 300, 500));
+      vibInterval = setInterval(function() { navigator.vibrate(Array.of(500, 300, 500)); }, 3000);
+    }
+    if (!audioCtx) return;
     function pulse() {
       if (!audioCtx) return;
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(function() {});
       var o1 = audioCtx.createOscillator(), o2 = audioCtx.createOscillator(), g = audioCtx.createGain();
-      o1.frequency.value = 440; o2.frequency.value = 480; g.gain.value = type === 'ring' ? 0.12 : 0.04;
-      o1.connect(g); o2.connect(g); g.connect(audioCtx.destination); o1.start(); o2.start();
-      setTimeout(function() { try { o1.stop(); o2.stop(); } catch (e) {} }, type === 'ring' ? 1200 : 1500);
+      o1.frequency.value = type === 'ring' ? 523.25 : 440;
+      o2.frequency.value = type === 'ring' ? 659.25 : 480;
+      g.gain.value = type === 'ring' ? 0.18 : 0.04;
+      o1.connect(g); o2.connect(g); g.connect(audioCtx.destination);
+      o1.start(); o2.start();
+      setTimeout(function() { try { o1.stop(); o2.stop(); } catch (e) {} }, type === 'ring' ? 1000 : 1500);
     }
     pulse();
-    toneInterval = setInterval(pulse, type === 'ring' ? 3000 : 4000);
+    toneInterval = setInterval(pulse, type === 'ring' ? 2500 : 4000);
   }
   function stopTone() {
     if (toneInterval) { clearInterval(toneInterval); toneInterval = null; }
-    if (audioCtx) { audioCtx.close().catch(function() {}); audioCtx = null; }
+    if (vibInterval) { clearInterval(vibInterval); vibInterval = null; }
+    if (navigator.vibrate) navigator.vibrate(0);
   }
+
   document.querySelectorAll('nav.bottom-tabs button').forEach(function(btn) {
     btn.onclick = function() {
       document.querySelectorAll('.tab-pane').forEach(function(p) { p.classList.remove('active'); });
