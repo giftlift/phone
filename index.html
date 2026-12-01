@@ -150,10 +150,12 @@
   ringAudio.loop = true;
   var vibInterval = null;
 
-  function makeToneWav(isRing) {
-    var sr = 16000;
-    var totalSec = isRing ? 2.6 : 3.8;
-    var toneSec = isRing ? 1.0 : 1.4;
+    function makeToneWav(isRing) {
+    var sr = 8000;
+    var cycleSec = isRing ? 2.4 : 3.4;
+    var cycles = 12;
+    var totalSec = cycleSec * cycles;
+    var toneSec = isRing ? 0.9 : 1.3;
     var f1 = isRing ? 523.25 : 440;
     var f2 = isRing ? 659.25 : 480;
     var amp = isRing ? 0.25 : 0.08;
@@ -166,16 +168,22 @@
     v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
     str(36, 'data'); v.setUint32(40, numSamples * 2, true);
     for (var i = 0; i < numSamples; i++) {
-      var t = i / sr;
+      var tCycle = (i / sr) % cycleSec;
       var s = 0;
-      if (t < toneSec) {
-        var env = Math.min(1, t / 0.02, (toneSec - t) / 0.02);
-        s = env * amp * 0.5 * (Math.sin(2 * Math.PI * f1 * t) + Math.sin(2 * Math.PI * f2 * t));
+      if (tCycle < toneSec) {
+        var env = Math.min(1, tCycle / 0.02, (toneSec - tCycle) / 0.02);
+        s = env * amp * 0.5 * (Math.sin(2 * Math.PI * f1 * tCycle) + Math.sin(2 * Math.PI * f2 * tCycle));
       }
       v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, s)) * 32767, true);
     }
-    return URL.createObjectURL(new Blob(Array.of(buf), { type: 'audio/wav' }));
+    var bytes = new Uint8Array(buf);
+    var bin = '';
+    for (var j = 0; j < bytes.length; j += 8192) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(j, j + 8192));
+    }
+    return 'data:audio/wav;base64,' + btoa(bin);
   }
+
 
   var ringWavUrl = makeToneWav(true);
   var dialWavUrl = makeToneWav(false);
@@ -314,7 +322,7 @@
     pc = new RTCPeerConnection({ iceServers: Array.of({ urls: 'stun:' + stunHost }) });
 
     if (localStream) localStream.getTracks().forEach(function(t) { pc.addTrack(t, localStream); });
-    pc.ontrack = function(ev) { document.getElementById('remoteVideo').srcObject = ev.streams.at(0); document.getElementById('callStatus').textContent = 'Connected (Direct P2P)'; stopTone(); };
+    pc.ontrack = function(ev) { document.getElementById('remoteVideo').srcObject = ev.streams.at(0); document.getElementById('callStatus').textContent = 'Connected (Direct P2P)';};
     pc.onicecandidate = function(ev) { if (ev.candidate) sendSignal(targetId, { type: 'ice', candidate: ev.candidate }); };
     pc.onconnectionstatechange = function() { if (pc && (pc.connectionState === 'disconnected' || pc.connectionState === 'failed')) endCall(true); };
   }
