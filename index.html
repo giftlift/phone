@@ -212,7 +212,7 @@
   }
   renderContacts(); renderHistory();
 
-  function mqttEncodeStr(s) { var b = new TextEncoder().encode(s); return Array.of(b.length >> 8, b.length & 255).concat(Array.from(b)); }
+    function mqttEncodeStr(s) { var b = new TextEncoder().encode(s); return Array.of(b.length >> 8, b.length & 255).concat(Array.from(b)); }
   function mqttRemainingLen(len) { var out = Array.of(); do { var d = len % 128; len = Math.floor(len / 128); if (len > 0) d |= 128; out.push(d); } while (len > 0); return out; }
   function mqttConnectPacket(clientId) { var body = Array.of(0, 4, 77, 81, 84, 84, 4, 2, 0, 60).concat(mqttEncodeStr(clientId)); return new Uint8Array(Array.of(0x10).concat(mqttRemainingLen(body.length), body)); }
   function mqttSubPacket(topic) { var body = Array.of(0, 1).concat(mqttEncodeStr(topic), Array.of(0)); return new Uint8Array(Array.of(0x82).concat(mqttRemainingLen(body.length), body)); }
@@ -228,20 +228,31 @@
     mqttWs.onmessage = function(ev) {
       var bytes = new Uint8Array(ev.data);
       if ((bytes.at(0) & 0xf0) !== 0x30) return;
-      var text = new TextDecoder().decode(bytes), jsonStart = text.indexOf('{');
-      if (jsonStart !== -1) { try { handleSignal(JSON.parse(text.slice(jsonStart))); } catch (e) {} }
+      var text = new TextDecoder().decode(bytes), jsonStart = text.indexOf('{'), jsonEnd = text.lastIndexOf('}');
+      if (jsonStart !== -1 && jsonEnd > jsonStart) { try { handleSignal(JSON.parse(text.slice(jsonStart, jsonEnd + 1))); } catch (e) { console.error('Parse err', e); } }
     };
     mqttWs.onclose = function() { badge.textContent = 'Reconnecting...'; badge.style.background = '#78350f'; badge.style.color = '#fcd34d'; setTimeout(connectSignaling, 3000); };
   }
   connectSignaling();
-  function sendSignal(targetId, data) { if (mqttWs && mqttWs.readyState === 1) { data.from = myId; mqttWs.send(mqttPubPacket('directphone/v1/' + targetId, data)); } }
+  function sendSignal(targetId, data) {
+    if (!mqttWs || mqttWs.readyState !== 1) return alert('Signaling not connected yet.');
+    data.from = myId;
+    mqttWs.send(mqttPubPacket('directphone/v1/' + targetId, data));
+  }
   function createPeer(targetId) {
     remotePeerId = targetId;
-    pc = new RTCPeerConnection({ iceServers: Array.of({ urls: 'stun:://google.com' }) });
-    localStream.getTracks().forEach(function(t) { pc.addTrack(t, localStream); });
+    pc = new RTCPeerConnection({ iceServers: Array.of({ urls: 'stun:://google.com' }, { urls: 'stun:://google.com' }) });
+    if (localStream) localStream.getTracks().forEach(function(t) { pc.addTrack(t, localStream); });
     pc.ontrack = function(ev) { document.getElementById('remoteVideo').srcObject = ev.streams.at(0); document.getElementById('callStatus').textContent = 'Connected (Direct P2P)'; stopTone(); };
     pc.onicecandidate = function(ev) { if (ev.candidate) sendSignal(targetId, { type: 'ice', candidate: ev.candidate }); };
     pc.onconnectionstatechange = function() { if (pc && (pc.connectionState === 'disconnected' || pc.connectionState === 'failed')) endCall(true); };
+  }
+  async function getMediaSafe(audioOnly) {
+    try { return await navigator.mediaDevices.getUserMedia({ audio: true, video: !audioOnly }); }
+    catch (e1) {
+      try { return await navigator.mediaDevices.getUserMedia({ audio: true, video: false }); }
+      catch (e2) { alert('Camera/Mic busy or blocked (' + e2.message + '). Connecting audio-receive mode.'); return null; }
+    }
   }
   async function handleSignal(msg) {
     if (msg.type === 'offer') {
@@ -261,27 +272,35 @@
     }
   }
   async function startCall(targetId, name, audioOnly) {
-    logCall(targetId, 'outgoing', audioOnly);
-    document.getElementById('activePeerName').textContent = name; document.getElementById('callStatus').textContent = 'Ringing peer...';
-    document.getElementById('localVideo').style.display = audioOnly ? 'none' : 'block'; document.getElementById('audioAvatar').style.display = audioOnly ? 'flex' : 'none';
-    document.getElementById('callOverlay').classList.add('active'); startTone('dial'); await requestWakeLock();
-    localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: !audioOnly });
-    document.getElementById('localVideo').srcObject = localStream; createPeer(targetId);
-    var offer = await pc.createOffer(); await pc.setLocalDescription(offer);
-    sendSignal(targetId, { type: 'offer', sdp: offer, audioOnly: audioOnly });
+    try {
+      logCall(targetId, 'outgoing', audioOnly);
+      document.getElementById('activePeerName').textContent = name; document.getElementById('callStatus').textContent = 'Accessing mic/camera...';
+      document.getElementById('localVideo').style.display = audioOnly ? 'none' : 'block'; document.getElementById('audioAvatar').style.display = audioOnly ? 'flex' : 'none';
+      document.getElementById('callOverlay').classList.add('active'); await requestWakeLock();
+      localStream = await getMediaSafe(audioOnly);
+      if (localStream) document.getElementById('localVideo').srcObject = localStream;
+      createPeer(targetId);
+      var offer = await pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: !audioOnly });
+      await pc.setLocalDescription(offer);
+      document.getElementById('callStatus').textContent = 'Ringing peer...'; startTone('dial');
+      sendSignal(targetId, { type: 'offer', sdp: offer, audioOnly: audioOnly });
+    } catch (err) { alert('Call failed: ' + err.message); endCall(true); }
   }
   document.getElementById('acceptBtn').onclick = async function() {
-    stopTone(); document.getElementById('ringOverlay').classList.remove('active');
-    var offerMsg = incomingOffer; incomingOffer = null; logCall(offerMsg.from, 'incoming', offerMsg.audioOnly);
-    var known = contacts.find(function(c) { return c.addr === offerMsg.from; });
-    document.getElementById('activePeerName').textContent = known ? known.name : offerMsg.from; document.getElementById('callStatus').textContent = 'Connecting P2P...';
-    document.getElementById('localVideo').style.display = offerMsg.audioOnly ? 'none' : 'block'; document.getElementById('audioAvatar').style.display = offerMsg.audioOnly ? 'flex' : 'none';
-    document.getElementById('callOverlay').classList.add('active'); await requestWakeLock();
-    localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: !offerMsg.audioOnly });
-    document.getElementById('localVideo').srcObject = localStream; createPeer(offerMsg.from);
-    await pc.setRemoteDescription(new RTCSessionDescription(offerMsg.sdp));
-    var answer = await pc.createAnswer(); await pc.setLocalDescription(answer);
-    sendSignal(offerMsg.from, { type: 'answer', sdp: answer });
+    try {
+      stopTone(); document.getElementById('ringOverlay').classList.remove('active');
+      var offerMsg = incomingOffer; incomingOffer = null; logCall(offerMsg.from, 'incoming', offerMsg.audioOnly);
+      var known = contacts.find(function(c) { return c.addr === offerMsg.from; });
+      document.getElementById('activePeerName').textContent = known ? known.name : offerMsg.from; document.getElementById('callStatus').textContent = 'Connecting P2P...';
+      document.getElementById('localVideo').style.display = offerMsg.audioOnly ? 'none' : 'block'; document.getElementById('audioAvatar').style.display = offerMsg.audioOnly ? 'flex' : 'none';
+      document.getElementById('callOverlay').classList.add('active'); await requestWakeLock();
+      localStream = await getMediaSafe(offerMsg.audioOnly);
+      if (localStream) document.getElementById('localVideo').srcObject = localStream;
+      createPeer(offerMsg.from);
+      await pc.setRemoteDescription(new RTCSessionDescription(offerMsg.sdp));
+      var answer = await pc.createAnswer(); await pc.setLocalDescription(answer);
+      sendSignal(offerMsg.from, { type: 'answer', sdp: answer });
+    } catch (err) { alert('Answer failed: ' + err.message); endCall(true); }
   };
   document.getElementById('rejectBtn').onclick = function() { stopTone(); if (incomingOffer) sendSignal(incomingOffer.from, { type: 'hangup' }); document.getElementById('ringOverlay').classList.remove('active'); incomingOffer = null; };
   async function endCall(skipNotify) {
