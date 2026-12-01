@@ -130,110 +130,33 @@
   var myId = readStore('dp_perm_id', '');
   if (!myId) { myId = 'dp-' + Math.random().toString(36).slice(2, 8) + '-' + Math.random().toString(36).slice(2, 8); writeStore('dp_perm_id', myId); }
   idInput.value = myId;
-    var contacts = readStore('dp_contacts', Array.of());
+      var contacts = readStore('dp_contacts', Array.of());
   var callLog = readStore('dp_history', Array.of());
   if (!Array.isArray(contacts)) contacts = Array.of();
   if (!Array.isArray(callLog)) callLog = Array.of();
   var pc = null, localStream = null, incomingOffer = null, remotePeerId = null, mqttWs = null, wakeLock = null;
   async function requestWakeLock() { if ('wakeLock' in navigator) { try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {} } }
   async function releaseWakeLock() { if (wakeLock) { await wakeLock.release().catch(function() {}); wakeLock = null; } }
-    var audioCtx = null, toneInterval = null, vibInterval = null;
-  function unlockAudio() {
-    var Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return;
-    if (!audioCtx) audioCtx = new Ctx();
-    if (audioCtx.state === 'suspended') audioCtx.resume().catch(function() {});
-  }
-  document.addEventListener('pointerdown', unlockAudio, { once: true });
-
-      var ringAudio = new Audio();
-  ringAudio.loop = true;
-  var vibInterval = null;
-
-    function makeToneWav(isRing) {
-    var sr = 8000;
-    var cycleSec = isRing ? 2.4 : 3.4;
-    var cycles = 12;
-    var totalSec = cycleSec * cycles;
-    var toneSec = isRing ? 0.9 : 1.3;
-    var f1 = isRing ? 523.25 : 440;
-    var f2 = isRing ? 659.25 : 480;
-    var amp = isRing ? 0.25 : 0.08;
-    var numSamples = Math.floor(sr * totalSec);
-    var buf = new ArrayBuffer(44 + numSamples * 2);
-    var v = new DataView(buf);
-    function str(off, s) { for (var i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i)); }
-    str(0, 'RIFF'); v.setUint32(4, 36 + numSamples * 2, true); str(8, 'WAVE');
-    str(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
-    v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
-    str(36, 'data'); v.setUint32(40, numSamples * 2, true);
-    for (var i = 0; i < numSamples; i++) {
-      var tCycle = (i / sr) % cycleSec;
-      var s = 0;
-      if (tCycle < toneSec) {
-        var env = Math.min(1, tCycle / 0.02, (toneSec - tCycle) / 0.02);
-        s = env * amp * 0.5 * (Math.sin(2 * Math.PI * f1 * tCycle) + Math.sin(2 * Math.PI * f2 * tCycle));
-      }
-      v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, s)) * 32767, true);
-    }
-    var bytes = new Uint8Array(buf);
-    var bin = '';
-    for (var j = 0; j < bytes.length; j += 8192) {
-      bin += String.fromCharCode.apply(null, bytes.subarray(j, j + 8192));
-    }
-    return 'data:audio/wav;base64,' + btoa(bin);
-  }
-
-
-  var ringWavUrl = makeToneWav(true);
-  var dialWavUrl = makeToneWav(false);
-
-  function unlockAudio() {
-    if (!ringAudio.src) {
-      ringAudio.src = ringWavUrl;
-      ringAudio.muted = true;
-      ringAudio.play().then(function() {
-        ringAudio.pause();
-        ringAudio.currentTime = 0;
-        ringAudio.muted = false;
-      }).catch(function() {});
-    }
-  }
-  document.addEventListener('pointerdown', unlockAudio, { once: true });
-
-    var isRinging = false;
-  ringAudio.onended = function() {
-    if (isRinging) {
-      ringAudio.currentTime = 0;
-      ringAudio.play().catch(function() {});
-    }
-  };
-
+  var audioCtx = null, toneInterval = null;
   function startTone(type) {
     stopTone();
-    isRinging = true;
-    if (type === 'ring' && navigator.vibrate) {
-      navigator.vibrate(Array.of(500, 300, 500));
-      vibInterval = setInterval(function() { if (isRinging) navigator.vibrate(Array.of(500, 300, 500)); }, 2600);
+    var Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    audioCtx = new Ctx();
+    function pulse() {
+      if (!audioCtx) return;
+      var o1 = audioCtx.createOscillator(), o2 = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o1.frequency.value = 440; o2.frequency.value = 480; g.gain.value = type === 'ring' ? 0.12 : 0.04;
+      o1.connect(g); o2.connect(g); g.connect(audioCtx.destination); o1.start(); o2.start();
+      setTimeout(function() { try { o1.stop(); o2.stop(); } catch (e) {} }, type === 'ring' ? 1200 : 1500);
     }
-    ringAudio.muted = false;
-    ringAudio.src = type === 'ring' ? ringWavUrl : dialWavUrl;
-    ringAudio.loop = true;
-    ringAudio.currentTime = 0;
-    ringAudio.play().catch(function(e) { console.warn('Audio blocked:', e); });
+    pulse();
+    toneInterval = setInterval(pulse, type === 'ring' ? 3000 : 4000);
   }
-
   function stopTone() {
-    isRinging = false;
-    if (vibInterval) { clearInterval(vibInterval); vibInterval = null; }
-    if (navigator.vibrate) navigator.vibrate(0);
-    ringAudio.pause();
-    ringAudio.currentTime = 0;
+    if (toneInterval) { clearInterval(toneInterval); toneInterval = null; }
+    if (audioCtx) { audioCtx.close().catch(function() {}); audioCtx = null; }
   }
-
-
-
-
   document.querySelectorAll('nav.bottom-tabs button').forEach(function(btn) {
     btn.onclick = function() {
       document.querySelectorAll('.tab-pane').forEach(function(p) { p.classList.remove('active'); });
@@ -288,6 +211,7 @@
     });
   }
   renderContacts(); renderHistory();
+
 
     function mqttEncodeStr(s) { var b = new TextEncoder().encode(s); return Array.of(b.length >> 8, b.length & 255).concat(Array.from(b)); }
   function mqttRemainingLen(len) { var out = Array.of(); do { var d = len % 128; len = Math.floor(len / 128); if (len > 0) d |= 128; out.push(d); } while (len > 0); return out; }
