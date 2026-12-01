@@ -46,19 +46,17 @@
   </style>
 </head>
 <body>
-
 <div class="phone">
   <header>
     <div class="header-top">
-      <span style="font-size: 11px; color: var(--muted); font-weight: 700;">YOUR PERMANENT CALL ADDRESS</span>
-      <span id="statusBadge" class="badge">Starting...</span>
+      <span style="font-size: 11px; color: var(--muted); font-weight: 700;">YOUR PERMANENT CALL ADDRESS (V8)</span>
+      <span id="statusBadge" class="badge">V8 Starting...</span>
     </div>
     <div class="my-id-box">
-      <input id="myIdInput" readonly value="Loading..." />
+      <input id="myIdInput" readonly value="V8 Generating..." />
       <button id="copyBtn">Copy</button>
     </div>
   </header>
-
   <div class="content">
     <div id="tab-contacts" class="tab-pane active">
       <div style="display:flex; gap:8px; margin-bottom: 18px;">
@@ -68,7 +66,6 @@
       </div>
       <div id="contactList"></div>
     </div>
-
     <div id="tab-recents" class="tab-pane">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
         <span style="font-size:13px; color:var(--muted);">Call Log (Stored Locally)</span>
@@ -76,26 +73,21 @@
       </div>
       <div id="historyList"></div>
     </div>
-
     <div id="tab-settings" class="tab-pane">
       <h4 style="margin-top:0;">Address & Backup</h4>
-      <p style="font-size:13px; color:var(--muted); line-height:1.5;">
-        Your permanent call address and contacts are stored locally on this device. Export a backup before clearing browser data.
-      </p>
+      <p style="font-size:13px; color:var(--muted); line-height:1.5;">Your permanent call address and contacts are stored locally on this device. Export a backup before clearing browser data.</p>
       <div style="display:flex; gap:8px; margin-bottom:16px;">
         <button id="exportBtn" class="btn-ghost" style="flex:1;">Export Backup</button>
         <button id="importBtn" class="btn-ghost" style="flex:1;">Import Backup</button>
       </div>
     </div>
   </div>
-
   <nav class="bottom-tabs">
     <button class="active" data-tab="contacts">Contacts</button>
     <button data-tab="recents">Recents <span id="missedBadge" style="color:var(--red);"></span></button>
     <button data-tab="settings">Backup</button>
   </nav>
 </div>
-
 <div id="ringOverlay" class="overlay" style="justify-content: center; text-align: center;">
   <div>
     <div style="font-size: 13px; color: var(--green); font-weight: 700;">INCOMING DIRECT P2P CALL</div>
@@ -107,7 +99,6 @@
     </div>
   </div>
 </div>
-
 <div id="callOverlay" class="overlay">
   <div style="text-align:center;">
     <strong id="activePeerName" style="font-size:18px;">Calling...</strong>
@@ -124,62 +115,27 @@
     <button id="endBtn" class="circle-btn btn-red">End</button>
   </div>
 </div>
-
 <script>
   var idInput = document.getElementById('myIdInput');
   var badge = document.getElementById('statusBadge');
-
-  window.onerror = function(msg, url, line) {
-    idInput.value = 'Err L' + line + ': ' + msg;
-    badge.textContent = 'Error';
-  };
-
-  // Safe Storage Wrapper (Never fails in Private/Incognito mode)
+  window.onerror = function(msg, url, line) { idInput.value = 'Err L' + line + ': ' + msg; badge.textContent = 'Error'; };
   var memStore = {};
   function readStore(key, fallback) {
-    try {
-      var val = window.localStorage.getItem(key);
-      return val !== null ? JSON.parse(val) : fallback;
-    } catch (e) {
-      return memStore[key] !== undefined ? memStore[key] : fallback;
-    }
+    try { var val = window.localStorage.getItem(key); return val !== null ? JSON.parse(val) : fallback; } catch (e) { return memStore[key] !== undefined ? memStore[key] : fallback; }
   }
   function writeStore(key, val) {
     memStore[key] = val;
-    try {
-      window.localStorage.setItem(key, JSON.stringify(val));
-    } catch (e) {}
+    try { window.localStorage.setItem(key, JSON.stringify(val)); } catch (e) {}
   }
-
-  // 1. Permanent Address
   var myId = readStore('dp_perm_id', '');
-  if (!myId) {
-    myId = 'dp-' + Math.random().toString(36).slice(2, 8) + '-' + Math.random().toString(36).slice(2, 8);
-    writeStore('dp_perm_id', myId);
-  }
+  if (!myId) { myId = 'dp-' + Math.random().toString(36).slice(2, 8) + '-' + Math.random().toString(36).slice(2, 8); writeStore('dp_perm_id', myId); }
   idInput.value = myId;
-
   var contacts = readStore('dp_contacts', Array.of());
   var history = readStore('dp_history', Array.of());
-  var pc = null;
-  var localStream = null;
-  var incomingOffer = null;
-  var remotePeerId = null;
-  var mqttWs = null;
-  var wakeLock = null;
-
-  // Screen Wake Lock
-  async function requestWakeLock() {
-    if (!('wakeLock' in navigator)) return;
-    try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
-  }
-  async function releaseWakeLock() {
-    if (wakeLock) { await wakeLock.release().catch(function() {}); wakeLock = null; }
-  }
-
-  // Web Audio Ringtone
-  var audioCtx = null;
-  var toneInterval = null;
+  var pc = null, localStream = null, incomingOffer = null, remotePeerId = null, mqttWs = null, wakeLock = null;
+  async function requestWakeLock() { if ('wakeLock' in navigator) { try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {} } }
+  async function releaseWakeLock() { if (wakeLock) { await wakeLock.release().catch(function() {}); wakeLock = null; } }
+  var audioCtx = null, toneInterval = null;
   function startTone(type) {
     stopTone();
     var Ctx = window.AudioContext || window.webkitAudioContext;
@@ -187,27 +143,18 @@
     audioCtx = new Ctx();
     function pulse() {
       if (!audioCtx) return;
-      var o1 = audioCtx.createOscillator();
-      var o2 = audioCtx.createOscillator();
-      var g = audioCtx.createGain();
-      o1.frequency.value = 440;
-      o2.frequency.value = 480;
-      g.gain.value = type === 'ring' ? 0.12 : 0.04;
-      o1.connect(g);
-      o2.connect(g);
-      g.connect(audioCtx.destination);
-      o1.start();
-      o2.start();
+      var o1 = audioCtx.createOscillator(), o2 = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o1.frequency.value = 440; o2.frequency.value = 480; g.gain.value = type === 'ring' ? 0.12 : 0.04;
+      o1.connect(g); o2.connect(g); g.connect(audioCtx.destination); o1.start(); o2.start();
       setTimeout(function() { try { o1.stop(); o2.stop(); } catch (e) {} }, type === 'ring' ? 1200 : 1500);
     }
     pulse();
     toneInterval = setInterval(pulse, type === 'ring' ? 3000 : 4000);
   }
-    function stopTone() {
+  function stopTone() {
     if (toneInterval) { clearInterval(toneInterval); toneInterval = null; }
     if (audioCtx) { audioCtx.close().catch(function() {}); audioCtx = null; }
   }
-
   document.querySelectorAll('nav.bottom-tabs button').forEach(function(btn) {
     btn.onclick = function() {
       document.querySelectorAll('.tab-pane').forEach(function(p) { p.classList.remove('active'); });
@@ -215,82 +162,45 @@
       var tab = btn.getAttribute('data-tab');
       document.getElementById('tab-' + tab).classList.add('active');
       btn.classList.add('active');
-      if (tab === 'recents') {
-        document.getElementById('missedBadge').textContent = '';
-        renderHistory();
-      }
+      if (tab === 'recents') { document.getElementById('missedBadge').textContent = ''; renderHistory(); }
     };
   });
-
-  document.getElementById('copyBtn').onclick = function() {
-    if (navigator.clipboard) navigator.clipboard.writeText(myId);
-    alert('Copied: ' + myId);
-  };
-
+  document.getElementById('copyBtn').onclick = function() { if (navigator.clipboard) navigator.clipboard.writeText(myId); alert('Copied: ' + myId); };
   document.getElementById('addBtn').onclick = function() {
-    var name = document.getElementById('newName').value.trim();
-    var addr = document.getElementById('newAddress').value.trim();
+    var name = document.getElementById('newName').value.trim(), addr = document.getElementById('newAddress').value.trim();
     if (!name || !addr) return alert('Enter both a name and an address.');
-    contacts.push({ name: name, addr: addr });
-    writeStore('dp_contacts', contacts);
-    document.getElementById('newName').value = '';
-    document.getElementById('newAddress').value = '';
-    renderContacts();
+    contacts.push({ name: name, addr: addr }); writeStore('dp_contacts', contacts);
+    document.getElementById('newName').value = ''; document.getElementById('newAddress').value = ''; renderContacts();
   };
-
-  document.getElementById('clearHistBtn').onclick = function() {
-    history = Array.of();
-    writeStore('dp_history', history);
-    renderHistory();
-  };
-
+  document.getElementById('clearHistBtn').onclick = function() { history = Array.of(); writeStore('dp_history', history); renderHistory(); };
   function logCall(addr, direction, audioOnly) {
     var known = contacts.find(function(c) { return c.addr === addr; });
-    history.unshift({
-      name: known ? known.name : addr,
-      addr: addr,
-      direction: direction,
-      audioOnly: audioOnly,
-      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    });
-    history = history.slice(0, 40);
-    writeStore('dp_history', history);
+    history.unshift({ name: known ? known.name : addr, addr: addr, direction: direction, audioOnly: audioOnly, time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
+    history = history.slice(0, 40); writeStore('dp_history', history);
     if (direction === 'missed') document.getElementById('missedBadge').textContent = '*';
     renderHistory();
   }
-
   function renderContacts() {
     var box = document.getElementById('contactList');
     box.innerHTML = contacts.length ? '' : '<p style="color:var(--muted);text-align:center;font-size:14px;">No contacts yet.</p>';
     contacts.forEach(function(c, i) {
-      var div = document.createElement('div');
-      div.className = 'list-item';
-      div.innerHTML = '<div class="item-info"><strong></strong><small></small></div>' +
-        '<div class="call-btns"><button class="btn-green a">Audio</button><button class="v">Video</button><button class="btn-ghost d">Del</button></div>';
-      div.querySelector('strong').textContent = c.name;
-      div.querySelector('small').textContent = c.addr;
+      var div = document.createElement('div'); div.className = 'list-item';
+      div.innerHTML = '<div class="item-info"><strong></strong><small></small></div><div class="call-btns"><button class="btn-green a">Audio</button><button class="v">Video</button><button class="btn-ghost d">Del</button></div>';
+      div.querySelector('strong').textContent = c.name; div.querySelector('small').textContent = c.addr;
       div.querySelector('.a').onclick = function() { startCall(c.addr, c.name, true); };
       div.querySelector('.v').onclick = function() { startCall(c.addr, c.name, false); };
-      div.querySelector('.d').onclick = function() {
-        contacts.splice(i, 1);
-        writeStore('dp_contacts', contacts);
-        renderContacts();
-      };
+      div.querySelector('.d').onclick = function() { contacts.splice(i, 1); writeStore('dp_contacts', contacts); renderContacts(); };
       box.appendChild(div);
     });
   }
-
   function renderHistory() {
     var box = document.getElementById('historyList');
     box.innerHTML = history.length ? '' : '<p style="color:var(--muted);text-align:center;font-size:14px;">No call history.</p>';
     var labels = { outgoing: 'Outgoing', incoming: 'Incoming', missed: 'Missed' };
     history.forEach(function(h) {
-      var div = document.createElement('div');
-      div.className = 'list-item';
-      div.innerHTML = '<div class="item-info"><strong></strong><small></small></div>' +
-        '<div class="call-btns"><button class="btn-green a">Audio</button><button class="v">Video</button></div>';
-      var title = div.querySelector('strong');
-      title.textContent = h.name;
+      var div = document.createElement('div'); div.className = 'list-item';
+      div.innerHTML = '<div class="item-info"><strong></strong><small></small></div><div class="call-btns"><button class="btn-green a">Audio</button><button class="v">Video</button></div>';
+      var title = div.querySelector('strong'); title.textContent = h.name;
       if (h.direction === 'missed') title.style.color = 'var(--red)';
       div.querySelector('small').textContent = labels[h.direction] + ' - ' + (h.audioOnly ? 'Audio' : 'Video') + ' - ' + h.time;
       div.querySelector('.a').onclick = function() { startCall(h.addr, h.name, true); };
@@ -298,93 +208,38 @@
       box.appendChild(div);
     });
   }
-
-  renderContacts();
-  renderHistory();
-
-  function mqttEncodeStr(s) {
-    var b = new TextEncoder().encode(s);
-    return Array.of(b.length >> 8, b.length & 255).concat(Array.from(b));
-  }
-  function mqttRemainingLen(len) {
-    var out = Array.of();
-    do {
-      var d = len % 128;
-      len = Math.floor(len / 128);
-      if (len > 0) d |= 128;
-      out.push(d);
-    } while (len > 0);
-    return out;
-  }
-  function mqttConnectPacket(clientId) {
-    var header = Array.of(0, 4, 77, 81, 84, 84, 4, 2, 0, 60);
-    var body = header.concat(mqttEncodeStr(clientId));
-    return new Uint8Array(Array.of(0x10).concat(mqttRemainingLen(body.length), body));
-  }
-  function mqttSubPacket(topic) {
-    var body = Array.of(0, 1).concat(mqttEncodeStr(topic), Array.of(0));
-    return new Uint8Array(Array.of(0x82).concat(mqttRemainingLen(body.length), body));
-  }
-  function mqttPubPacket(topic, payloadObj) {
-    var payloadBytes = Array.from(new TextEncoder().encode(JSON.stringify(payloadObj)));
-    var body = mqttEncodeStr(topic).concat(payloadBytes);
-    return new Uint8Array(Array.of(0x30).concat(mqttRemainingLen(body.length), body));
-  }
-
+  renderContacts(); renderHistory();
+  function mqttEncodeStr(s) { var b = new TextEncoder().encode(s); return Array.of(b.length >> 8, b.length & 255).concat(Array.from(b)); }
+  function mqttRemainingLen(len) { var out = Array.of(); do { var d = len % 128; len = Math.floor(len / 128); if (len > 0) d |= 128; out.push(d); } while (len > 0); return out; }
+  function mqttConnectPacket(clientId) { var body = Array.of(0, 4, 77, 81, 84, 84, 4, 2, 0, 60).concat(mqttEncodeStr(clientId)); return new Uint8Array(Array.of(0x10).concat(mqttRemainingLen(body.length), body)); }
+  function mqttSubPacket(topic) { var body = Array.of(0, 1).concat(mqttEncodeStr(topic), Array.of(0)); return new Uint8Array(Array.of(0x82).concat(mqttRemainingLen(body.length), body)); }
+  function mqttPubPacket(topic, payloadObj) { var body = mqttEncodeStr(topic).concat(Array.from(new TextEncoder().encode(JSON.stringify(payloadObj)))); return new Uint8Array(Array.of(0x30).concat(mqttRemainingLen(body.length), body)); }
   function connectSignaling() {
     badge.textContent = 'Connecting...';
     mqttWs = new WebSocket('wss://broker.emqx.io:8084/mqtt', 'mqtt');
     mqttWs.binaryType = 'arraybuffer';
     mqttWs.onopen = function() {
       mqttWs.send(mqttConnectPacket(myId + '-' + Math.random().toString(36).slice(2, 6)));
-      setTimeout(function() {
-        mqttWs.send(mqttSubPacket('directphone/v1/' + myId));
-        badge.textContent = 'Ready (Online)';
-        badge.style.background = '#14532d';
-        badge.style.color = '#86efac';
-      }, 300);
+      setTimeout(function() { mqttWs.send(mqttSubPacket('directphone/v1/' + myId)); badge.textContent = 'Ready (Online)'; badge.style.background = '#14532d'; badge.style.color = '#86efac'; }, 300);
     };
     mqttWs.onmessage = function(ev) {
       var bytes = new Uint8Array(ev.data);
       if ((bytes.at(0) & 0xf0) !== 0x30) return;
-      var text = new TextDecoder().decode(bytes);
-      var jsonStart = text.indexOf('{');
-      if (jsonStart === -1) return;
-      try { handleSignal(JSON.parse(text.slice(jsonStart))); } catch (e) {}
+      var text = new TextDecoder().decode(bytes), jsonStart = text.indexOf('{');
+      if (jsonStart !== -1) { try { handleSignal(JSON.parse(text.slice(jsonStart))); } catch (e) {} }
     };
-    mqttWs.onclose = function() {
-      badge.textContent = 'Reconnecting...';
-      badge.style.background = '#78350f';
-      badge.style.color = '#fcd34d';
-      setTimeout(connectSignaling, 3000);
-    };
+    mqttWs.onclose = function() { badge.textContent = 'Reconnecting...'; badge.style.background = '#78350f'; badge.style.color = '#fcd34d'; setTimeout(connectSignaling, 3000); };
   }
   connectSignaling();
-
-  function sendSignal(targetId, data) {
-    if (mqttWs && mqttWs.readyState === 1) {
-      data.from = myId;
-      mqttWs.send(mqttPubPacket('directphone/v1/' + targetId, data));
-    }
-  }
-
+  function sendSignal(targetId, data) { if (mqttWs && mqttWs.readyState === 1) { data.from = myId; mqttWs.send(mqttPubPacket('directphone/v1/' + targetId, data)); } }
   function createPeer(targetId) {
     remotePeerId = targetId;
     pc = new RTCPeerConnection({ iceServers: Array.of({ urls: 'stun:://google.com' }) });
     localStream.getTracks().forEach(function(t) { pc.addTrack(t, localStream); });
-    pc.ontrack = function(ev) {
-      document.getElementById('remoteVideo').srcObject = ev.streams.at(0);
-      document.getElementById('callStatus').textContent = 'Connected (Direct P2P)';
-      stopTone();
-    };
-    pc.onicecandidate = function(ev) {
-      if (ev.candidate) sendSignal(targetId, { type: 'ice', candidate: ev.candidate });
-    };
-    pc.onconnectionstatechange = function() {
-      if (pc && (pc.connectionState === 'disconnected' || pc.connectionState === 'failed')) endCall(true);
-    };
+    pc.ontrack = function(ev) { document.getElementById('remoteVideo').srcObject = ev.streams.at(0); document.getElementById('callStatus').textContent = 'Connected (Direct P2P)'; stopTone(); };
+    pc.onicecandidate = function(ev) { if (ev.candidate) sendSignal(targetId, { type: 'ice', candidate: ev.candidate }); };
+    pc.onconnectionstatechange = function() { if (pc && (pc.connectionState === 'disconnected' || pc.connectionState === 'failed')) endCall(true); };
   }
-
   async function handleSignal(msg) {
     if (msg.type === 'offer') {
       if (pc || incomingOffer) return;
@@ -392,49 +247,68 @@
       var known = contacts.find(function(c) { return c.addr === msg.from; });
       document.getElementById('callerLabel').textContent = known ? known.name : msg.from;
       document.getElementById('callTypeLabel').textContent = msg.audioOnly ? 'Audio Call' : 'Video Call';
-      document.getElementById('ringOverlay').classList.add('active');
-      startTone('ring');
+      document.getElementById('ringOverlay').classList.add('active'); startTone('ring');
     } else if (msg.type === 'answer' && pc) {
       await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
     } else if (msg.type === 'ice' && pc && msg.candidate) {
       await pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(function() {});
     } else if (msg.type === 'hangup') {
-      if (incomingOffer && incomingOffer.from === msg.from) {
-        logCall(msg.from, 'missed', incomingOffer.audioOnly);
-        document.getElementById('ringOverlay').classList.remove('active');
-        incomingOffer = null;
-        stopTone();
-      } else {
-        endCall(true);
-      }
+      if (incomingOffer && incomingOffer.from === msg.from) { logCall(msg.from, 'missed', incomingOffer.audioOnly); document.getElementById('ringOverlay').classList.remove('active'); incomingOffer = null; stopTone(); }
+      else { endCall(true); }
     }
   }
-
   async function startCall(targetId, name, audioOnly) {
     logCall(targetId, 'outgoing', audioOnly);
-    document.getElementById('activePeerName').textContent = name;
-    document.getElementById('callStatus').textContent = 'Ringing peer...';
-    document.getElementById('localVideo').style.display = audioOnly ? 'none' : 'block';
-    document.getElementById('audioAvatar').style.display = audioOnly ? 'flex' : 'none';
-    document.getElementById('callOverlay').classList.add('active');
-    startTone('dial');
-    await requestWakeLock();
-
+    document.getElementById('activePeerName').textContent = name; document.getElementById('callStatus').textContent = 'Ringing peer...';
+    document.getElementById('localVideo').style.display = audioOnly ? 'none' : 'block'; document.getElementById('audioAvatar').style.display = audioOnly ? 'flex' : 'none';
+    document.getElementById('callOverlay').classList.add('active'); startTone('dial'); await requestWakeLock();
     localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: !audioOnly });
-    document.getElementById('localVideo').srcObject = localStream;
-    createPeer(targetId);
-
-    var offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
+    document.getElementById('localVideo').srcObject = localStream; createPeer(targetId);
+    var offer = await pc.createOffer(); await pc.setLocalDescription(offer);
     sendSignal(targetId, { type: 'offer', sdp: offer, audioOnly: audioOnly });
   }
-
   document.getElementById('acceptBtn').onclick = async function() {
-    stopTone();
-    document.getElementById('ringOverlay').classList.remove('active');
-    var offerMsg = incomingOffer;
-    incomingOffer = null;
-    logCall(offerMsg.from, 'incoming', offerMsg.audioOnly);
-
+    stopTone(); document.getElementById('ringOverlay').classList.remove('active');
+    var offerMsg = incomingOffer; incomingOffer = null; logCall(offerMsg.from, 'incoming', offerMsg.audioOnly);
     var known = contacts.find(function(c) { return c.addr === offerMsg.from; });
-
+    document.getElementById('activePeerName').textContent = known ? known.name : offerMsg.from; document.getElementById('callStatus').textContent = 'Connecting P2P...';
+    document.getElementById('localVideo').style.display = offerMsg.audioOnly ? 'none' : 'block'; document.getElementById('audioAvatar').style.display = offerMsg.audioOnly ? 'flex' : 'none';
+    document.getElementById('callOverlay').classList.add('active'); await requestWakeLock();
+    localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: !offerMsg.audioOnly });
+    document.getElementById('localVideo').srcObject = localStream; createPeer(offerMsg.from);
+    await pc.setRemoteDescription(new RTCSessionDescription(offerMsg.sdp));
+    var answer = await pc.createAnswer(); await pc.setLocalDescription(answer);
+    sendSignal(offerMsg.from, { type: 'answer', sdp: answer });
+  };
+  document.getElementById('rejectBtn').onclick = function() { stopTone(); if (incomingOffer) sendSignal(incomingOffer.from, { type: 'hangup' }); document.getElementById('ringOverlay').classList.remove('active'); incomingOffer = null; };
+  async function endCall(skipNotify) {
+    stopTone(); await releaseWakeLock();
+    if (!skipNotify && remotePeerId) sendSignal(remotePeerId, { type: 'hangup' });
+    if (pc) { pc.close(); pc = null; }
+    if (localStream) { localStream.getTracks().forEach(function(t) { t.stop(); }); localStream = null; }
+    remotePeerId = null; document.getElementById('remoteVideo').srcObject = null; document.getElementById('localVideo').srcObject = null;
+    document.getElementById('muteBtn').classList.remove('off'); document.getElementById('camBtn').classList.remove('off');
+    document.getElementById('callOverlay').classList.remove('active');
+  }
+  document.getElementById('endBtn').onclick = function() { endCall(false); };
+  document.getElementById('muteBtn').onclick = function() { var t = localStream && localStream.getAudioTracks().at(0); if (t) { t.enabled = !t.enabled; this.classList.toggle('off', !t.enabled); } };
+  document.getElementById('camBtn').onclick = function() { var t = localStream && localStream.getVideoTracks().at(0); if (t) { t.enabled = !t.enabled; this.classList.toggle('off', !t.enabled); } };
+  document.getElementById('exportBtn').onclick = function() {
+    var blob = new Blob(Array.of(JSON.stringify({ id: myId, contacts: contacts })), { type: 'application/json' });
+    var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'directphone-backup.json'; a.click();
+  };
+  document.getElementById('importBtn').onclick = function() {
+    var inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.json';
+    inp.onchange = async function(e) {
+      var file = e.target.files.item(0); if (!file) return;
+      var data = JSON.parse(await file.text());
+      if (data.id) writeStore('dp_perm_id', data.id);
+      if (data.contacts) writeStore('dp_contacts', data.contacts);
+      location.reload();
+    };
+    inp.click();
+  };
+  if ('serviceWorker' in navigator) { navigator.serviceWorker.register('./sw.js').catch(function() {}); }
+</script>
+</body>
+</html>
