@@ -150,53 +150,48 @@
   }
   document.addEventListener('pointerdown', getToneCtx);
 
-    function startTone(type) {
+      var toneTimer = null;
+  function playSinglePulse(isRing) {
+    var ctx = getToneCtx();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') ctx.resume().catch(function() {});
+    var now = ctx.currentTime;
+    var dur = isRing ? 0.9 : 1.3;
+    var o1 = ctx.createOscillator();
+    var o2 = ctx.createOscillator();
+    var g = ctx.createGain();
+    o1.frequency.setValueAtTime(isRing ? 523.25 : 440, now);
+    o2.frequency.setValueAtTime(isRing ? 659.25 : 480, now);
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.exponentialRampToValueAtTime(isRing ? 0.18 : 0.06, now + 0.03);
+    g.gain.setValueAtTime(isRing ? 0.18 : 0.06, now + dur - 0.04);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    o1.connect(g);
+    o2.connect(g);
+    g.connect(ctx.destination);
+    o1.start(now);
+    o2.start(now);
+    o1.stop(now + dur + 0.02);
+    o2.stop(now + dur + 0.02);
+  }
+
+  function startTone(type) {
     stopTone();
     var isRing = (type === 'ring');
     if (isRing && navigator.vibrate) {
       navigator.vibrate(Array.of(500, 300, 500));
       vibInterval = setInterval(function() { navigator.vibrate(Array.of(500, 300, 500)); }, 2500);
     }
-    var ctx = getToneCtx();
-    if (!ctx) return;
-    var sr = ctx.sampleRate || 44100;
-    var cycleSec = isRing ? 2.4 : 3.4;
-    var totalSamples = Math.floor(sr * cycleSec);
-    var buffer = ctx.createBuffer(1, totalSamples, sr);
-    var data = buffer.getChannelData(0);
-    var toneSamples = Math.floor(sr * (isRing ? 0.9 : 1.3));
-    var f1 = isRing ? 523.25 : 440;
-    var f2 = isRing ? 659.25 : 480;
-    var amp = isRing ? 0.22 : 0.07;
-    var fade = Math.floor(sr * 0.02);
-
-    var arr = new Float32Array(totalSamples);
-    for (var i = 0; i < toneSamples; i++) {
-      var env = 1;
-      if (i < fade) env = i / fade;
-      else if (i > toneSamples - fade) env = (toneSamples - i) / fade;
-      arr.fill(env * amp * 0.5 * (Math.sin(2 * Math.PI * f1 * i / sr) + Math.sin(2 * Math.PI * f2 * i / sr)), i, i + 1);
-    }
-    data.set(arr);
-
-    toneSource = ctx.createBufferSource();
-    toneSource.buffer = buffer;
-    toneSource.loop = true;
-    toneSource.loopStart = 0;
-    toneSource.loopEnd = cycleSec;
-    toneSource.connect(ctx.destination);
-    toneSource.start(0);
+    playSinglePulse(isRing);
+    toneTimer = setInterval(function() { playSinglePulse(isRing); }, isRing ? 2400 : 3400);
   }
-
 
   function stopTone() {
+    if (toneTimer) { clearInterval(toneTimer); toneTimer = null; }
     if (vibInterval) { clearInterval(vibInterval); vibInterval = null; }
     if (navigator.vibrate) navigator.vibrate(0);
-    if (toneSource) {
-      try { toneSource.stop(); toneSource.disconnect(); } catch (e) {}
-      toneSource = null;
-    }
   }
+
 
   document.querySelectorAll('nav.bottom-tabs button').forEach(function(btn) {
     btn.onclick = function() {
