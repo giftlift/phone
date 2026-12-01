@@ -137,9 +137,7 @@
   var pc = null, localStream = null, incomingOffer = null, remotePeerId = null, mqttWs = null, wakeLock = null;
   async function requestWakeLock() { if ('wakeLock' in navigator) { try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {} } }
   async function releaseWakeLock() { if (wakeLock) { await wakeLock.release().catch(function() {}); wakeLock = null; } }
-    var toneCtx = null;
-  var toneSource = null;
-  var vibInterval = null;
+      var toneCtx = null, toneProc = null, vibInterval = null;
 
   function getToneCtx() {
     var Ctx = window.AudioContext || window.webkitAudioContext;
@@ -149,8 +147,6 @@
     return toneCtx;
   }
   document.addEventListener('pointerdown', getToneCtx);
-
-        var activeOsc1 = null, activeOsc2 = null, activeGain = null, toneTimer = null;
 
   function startTone(type) {
     stopTone();
@@ -163,41 +159,39 @@
     if (!ctx) return;
     if (ctx.state === 'suspended') ctx.resume().catch(function() {});
 
-    activeOsc1 = ctx.createOscillator();
-    activeOsc2 = ctx.createOscillator();
-    activeGain = ctx.createGain();
-    activeOsc1.frequency.value = isRing ? 523.25 : 440;
-    activeOsc2.frequency.value = isRing ? 659.25 : 480;
-    activeGain.gain.value = 0;
+    var sr = ctx.sampleRate || 44100;
+    var sampleIdx = 0;
+    var cycleSamples = Math.floor(sr * (isRing ? 2.4 : 3.4));
+    var onSamples = Math.floor(sr * (isRing ? 0.9 : 1.3));
+    var f1 = isRing ? 523.25 : 440;
+    var f2 = isRing ? 659.25 : 480;
+    var amp = isRing ? 0.18 : 0.06;
 
-    activeOsc1.connect(activeGain);
-    activeOsc2.connect(activeGain);
-    activeGain.connect(ctx.destination);
-    activeOsc1.start();
-    activeOsc2.start();
-
-    var dur = isRing ? 900 : 1300;
-    var vol = isRing ? 0.18 : 0.06;
-    function pulseGain() {
-      if (!activeGain || !ctx) return;
-      if (ctx.state === 'suspended') ctx.resume().catch(function() {});
-      activeGain.gain.setTargetAtTime(vol, ctx.currentTime, 0.015);
-      setTimeout(function() {
-        if (activeGain && ctx) activeGain.gain.setTargetAtTime(0, ctx.currentTime, 0.015);
-      }, dur);
-    }
-    pulseGain();
-    toneTimer = setInterval(pulseGain, isRing ? 2400 : 3400);
+    toneProc = ctx.createScriptProcessor(4096, 1, 1);
+    toneProc.onaudioprocess = function(e) {
+      var out = e.outputBuffer.getChannelData(0);
+      for (var i = 0; i < out.length; i++) {
+        var pos = sampleIdx % cycleSamples;
+        var val = 0;
+        if (pos < onSamples) {
+          val = amp * 0.5 * (Math.sin(2 * Math.PI * f1 * pos / sr) + Math.sin(2 * Math.PI * f2 * pos / sr));
+        }
+        out.fill(val, i, i + 1);
+        sampleIdx++;
+      }
+    };
+    toneProc.connect(ctx.destination);
   }
 
   function stopTone() {
-    if (toneTimer) { clearInterval(toneTimer); toneTimer = null; }
     if (vibInterval) { clearInterval(vibInterval); vibInterval = null; }
     if (navigator.vibrate) navigator.vibrate(0);
-    if (activeGain) { try { activeGain.disconnect(); } catch (e) {} activeGain = null; }
-    if (activeOsc1) { try { activeOsc1.stop(); activeOsc1.disconnect(); } catch (e) {} activeOsc1 = null; }
-    if (activeOsc2) { try { activeOsc2.stop(); activeOsc2.disconnect(); } catch (e) {} activeOsc2 = null; }
+    if (toneProc) {
+      try { toneProc.disconnect(); toneProc.onaudioprocess = null; } catch (e) {}
+      toneProc = null;
+    }
   }
+
 
 
 
