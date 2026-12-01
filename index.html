@@ -203,5 +203,238 @@
     pulse();
     toneInterval = setInterval(pulse, type === 'ring' ? 3000 : 4000);
   }
-  function stopTone() {
+    function stopTone() {
     if (toneInterval) { clearInterval(toneInterval); toneInterval = null; }
+    if (audioCtx) { audioCtx.close().catch(function() {}); audioCtx = null; }
+  }
+
+  document.querySelectorAll('nav.bottom-tabs button').forEach(function(btn) {
+    btn.onclick = function() {
+      document.querySelectorAll('.tab-pane').forEach(function(p) { p.classList.remove('active'); });
+      document.querySelectorAll('nav.bottom-tabs button').forEach(function(b) { b.classList.remove('active'); });
+      var tab = btn.getAttribute('data-tab');
+      document.getElementById('tab-' + tab).classList.add('active');
+      btn.classList.add('active');
+      if (tab === 'recents') {
+        document.getElementById('missedBadge').textContent = '';
+        renderHistory();
+      }
+    };
+  });
+
+  document.getElementById('copyBtn').onclick = function() {
+    if (navigator.clipboard) navigator.clipboard.writeText(myId);
+    alert('Copied: ' + myId);
+  };
+
+  document.getElementById('addBtn').onclick = function() {
+    var name = document.getElementById('newName').value.trim();
+    var addr = document.getElementById('newAddress').value.trim();
+    if (!name || !addr) return alert('Enter both a name and an address.');
+    contacts.push({ name: name, addr: addr });
+    writeStore('dp_contacts', contacts);
+    document.getElementById('newName').value = '';
+    document.getElementById('newAddress').value = '';
+    renderContacts();
+  };
+
+  document.getElementById('clearHistBtn').onclick = function() {
+    history = Array.of();
+    writeStore('dp_history', history);
+    renderHistory();
+  };
+
+  function logCall(addr, direction, audioOnly) {
+    var known = contacts.find(function(c) { return c.addr === addr; });
+    history.unshift({
+      name: known ? known.name : addr,
+      addr: addr,
+      direction: direction,
+      audioOnly: audioOnly,
+      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    });
+    history = history.slice(0, 40);
+    writeStore('dp_history', history);
+    if (direction === 'missed') document.getElementById('missedBadge').textContent = '*';
+    renderHistory();
+  }
+
+  function renderContacts() {
+    var box = document.getElementById('contactList');
+    box.innerHTML = contacts.length ? '' : '<p style="color:var(--muted);text-align:center;font-size:14px;">No contacts yet.</p>';
+    contacts.forEach(function(c, i) {
+      var div = document.createElement('div');
+      div.className = 'list-item';
+      div.innerHTML = '<div class="item-info"><strong></strong><small></small></div>' +
+        '<div class="call-btns"><button class="btn-green a">Audio</button><button class="v">Video</button><button class="btn-ghost d">Del</button></div>';
+      div.querySelector('strong').textContent = c.name;
+      div.querySelector('small').textContent = c.addr;
+      div.querySelector('.a').onclick = function() { startCall(c.addr, c.name, true); };
+      div.querySelector('.v').onclick = function() { startCall(c.addr, c.name, false); };
+      div.querySelector('.d').onclick = function() {
+        contacts.splice(i, 1);
+        writeStore('dp_contacts', contacts);
+        renderContacts();
+      };
+      box.appendChild(div);
+    });
+  }
+
+  function renderHistory() {
+    var box = document.getElementById('historyList');
+    box.innerHTML = history.length ? '' : '<p style="color:var(--muted);text-align:center;font-size:14px;">No call history.</p>';
+    var labels = { outgoing: 'Outgoing', incoming: 'Incoming', missed: 'Missed' };
+    history.forEach(function(h) {
+      var div = document.createElement('div');
+      div.className = 'list-item';
+      div.innerHTML = '<div class="item-info"><strong></strong><small></small></div>' +
+        '<div class="call-btns"><button class="btn-green a">Audio</button><button class="v">Video</button></div>';
+      var title = div.querySelector('strong');
+      title.textContent = h.name;
+      if (h.direction === 'missed') title.style.color = 'var(--red)';
+      div.querySelector('small').textContent = labels[h.direction] + ' - ' + (h.audioOnly ? 'Audio' : 'Video') + ' - ' + h.time;
+      div.querySelector('.a').onclick = function() { startCall(h.addr, h.name, true); };
+      div.querySelector('.v').onclick = function() { startCall(h.addr, h.name, false); };
+      box.appendChild(div);
+    });
+  }
+
+  renderContacts();
+  renderHistory();
+
+  function mqttEncodeStr(s) {
+    var b = new TextEncoder().encode(s);
+    return Array.of(b.length >> 8, b.length & 255).concat(Array.from(b));
+  }
+  function mqttRemainingLen(len) {
+    var out = Array.of();
+    do {
+      var d = len % 128;
+      len = Math.floor(len / 128);
+      if (len > 0) d |= 128;
+      out.push(d);
+    } while (len > 0);
+    return out;
+  }
+  function mqttConnectPacket(clientId) {
+    var header = Array.of(0, 4, 77, 81, 84, 84, 4, 2, 0, 60);
+    var body = header.concat(mqttEncodeStr(clientId));
+    return new Uint8Array(Array.of(0x10).concat(mqttRemainingLen(body.length), body));
+  }
+  function mqttSubPacket(topic) {
+    var body = Array.of(0, 1).concat(mqttEncodeStr(topic), Array.of(0));
+    return new Uint8Array(Array.of(0x82).concat(mqttRemainingLen(body.length), body));
+  }
+  function mqttPubPacket(topic, payloadObj) {
+    var payloadBytes = Array.from(new TextEncoder().encode(JSON.stringify(payloadObj)));
+    var body = mqttEncodeStr(topic).concat(payloadBytes);
+    return new Uint8Array(Array.of(0x30).concat(mqttRemainingLen(body.length), body));
+  }
+
+  function connectSignaling() {
+    badge.textContent = 'Connecting...';
+    mqttWs = new WebSocket('wss://broker.emqx.io:8084/mqtt', 'mqtt');
+    mqttWs.binaryType = 'arraybuffer';
+    mqttWs.onopen = function() {
+      mqttWs.send(mqttConnectPacket(myId + '-' + Math.random().toString(36).slice(2, 6)));
+      setTimeout(function() {
+        mqttWs.send(mqttSubPacket('directphone/v1/' + myId));
+        badge.textContent = 'Ready (Online)';
+        badge.style.background = '#14532d';
+        badge.style.color = '#86efac';
+      }, 300);
+    };
+    mqttWs.onmessage = function(ev) {
+      var bytes = new Uint8Array(ev.data);
+      if ((bytes.at(0) & 0xf0) !== 0x30) return;
+      var text = new TextDecoder().decode(bytes);
+      var jsonStart = text.indexOf('{');
+      if (jsonStart === -1) return;
+      try { handleSignal(JSON.parse(text.slice(jsonStart))); } catch (e) {}
+    };
+    mqttWs.onclose = function() {
+      badge.textContent = 'Reconnecting...';
+      badge.style.background = '#78350f';
+      badge.style.color = '#fcd34d';
+      setTimeout(connectSignaling, 3000);
+    };
+  }
+  connectSignaling();
+
+  function sendSignal(targetId, data) {
+    if (mqttWs && mqttWs.readyState === 1) {
+      data.from = myId;
+      mqttWs.send(mqttPubPacket('directphone/v1/' + targetId, data));
+    }
+  }
+
+  function createPeer(targetId) {
+    remotePeerId = targetId;
+    pc = new RTCPeerConnection({ iceServers: Array.of({ urls: 'stun:://google.com' }) });
+    localStream.getTracks().forEach(function(t) { pc.addTrack(t, localStream); });
+    pc.ontrack = function(ev) {
+      document.getElementById('remoteVideo').srcObject = ev.streams.at(0);
+      document.getElementById('callStatus').textContent = 'Connected (Direct P2P)';
+      stopTone();
+    };
+    pc.onicecandidate = function(ev) {
+      if (ev.candidate) sendSignal(targetId, { type: 'ice', candidate: ev.candidate });
+    };
+    pc.onconnectionstatechange = function() {
+      if (pc && (pc.connectionState === 'disconnected' || pc.connectionState === 'failed')) endCall(true);
+    };
+  }
+
+  async function handleSignal(msg) {
+    if (msg.type === 'offer') {
+      if (pc || incomingOffer) return;
+      incomingOffer = msg;
+      var known = contacts.find(function(c) { return c.addr === msg.from; });
+      document.getElementById('callerLabel').textContent = known ? known.name : msg.from;
+      document.getElementById('callTypeLabel').textContent = msg.audioOnly ? 'Audio Call' : 'Video Call';
+      document.getElementById('ringOverlay').classList.add('active');
+      startTone('ring');
+    } else if (msg.type === 'answer' && pc) {
+      await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+    } else if (msg.type === 'ice' && pc && msg.candidate) {
+      await pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(function() {});
+    } else if (msg.type === 'hangup') {
+      if (incomingOffer && incomingOffer.from === msg.from) {
+        logCall(msg.from, 'missed', incomingOffer.audioOnly);
+        document.getElementById('ringOverlay').classList.remove('active');
+        incomingOffer = null;
+        stopTone();
+      } else {
+        endCall(true);
+      }
+    }
+  }
+
+  async function startCall(targetId, name, audioOnly) {
+    logCall(targetId, 'outgoing', audioOnly);
+    document.getElementById('activePeerName').textContent = name;
+    document.getElementById('callStatus').textContent = 'Ringing peer...';
+    document.getElementById('localVideo').style.display = audioOnly ? 'none' : 'block';
+    document.getElementById('audioAvatar').style.display = audioOnly ? 'flex' : 'none';
+    document.getElementById('callOverlay').classList.add('active');
+    startTone('dial');
+    await requestWakeLock();
+
+    localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: !audioOnly });
+    document.getElementById('localVideo').srcObject = localStream;
+    createPeer(targetId);
+
+    var offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    sendSignal(targetId, { type: 'offer', sdp: offer, audioOnly: audioOnly });
+  }
+
+  document.getElementById('acceptBtn').onclick = async function() {
+    stopTone();
+    document.getElementById('ringOverlay').classList.remove('active');
+    var offerMsg = incomingOffer;
+    incomingOffer = null;
+    logCall(offerMsg.from, 'incoming', offerMsg.audioOnly);
+
+    var known = contacts.find(function(c) { return c.addr === offerMsg.from; });
+
