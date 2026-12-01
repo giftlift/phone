@@ -127,9 +127,11 @@
   </div>
 </div>
 
-<script type="module">
-  const idInput = document.getElementById('myIdInput');
-  const netBadge = document.getElementById('netBadge');
+<script src="https://jsdelivr.net"></script>
+<script>
+  var idInput = document.getElementById('myIdInput');
+  var netBadge = document.getElementById('netBadge');
+  idInput.value = 'Step 1: JS Running...';
 
   function showErr(msg) {
     idInput.value = 'Err: ' + msg;
@@ -138,14 +140,15 @@
     netBadge.style.color = '#fca5a5';
   }
 
-  window.addEventListener('error', (e) => showErr(e.message));
-  window.addEventListener('unhandledrejection', (e) => showErr(e.reason?.message || e.reason));
+  window.onerror = function(msg, url, line) {
+    showErr('L' + line + ' ' + msg);
+  };
 
   function getStore(k, fallback) {
     try {
-      const raw = localStorage.getItem(k);
+      var raw = localStorage.getItem(k);
       return raw ? JSON.parse(raw) : fallback;
-    } catch {
+    } catch (e) {
       return fallback;
     }
   }
@@ -153,54 +156,52 @@
   function setStore(k, v) {
     try {
       localStorage.setItem(k, JSON.stringify(v));
-    } catch {}
+    } catch (e) {}
   }
 
   function toB64Url(buf) {
-    const bytes = new Uint8Array(buf);
-    let bin = '';
-    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    var bytes = new Uint8Array(buf);
+    var bin = '';
+    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes.item ? bytes.item(i) : bytes.at(i));
     return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   }
 
   function fromB64Url(str) {
-    const b64 = str.replace(/-/g, '+').replace(/_/g, '/');
-    const bin = atob(b64);
-    const arr = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    var b64 = str.replace(/-/g, '+').replace(/_/g, '/');
+    var bin = atob(b64);
+    var arr = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) arr.set([bin.charCodeAt(i)], i);
     return arr;
   }
 
-  // Wake Lock
-  let wakeLock = null;
+  var wakeLock = null;
   async function requestWakeLock() {
     if (!('wakeLock' in navigator)) return;
     try {
       wakeLock = await navigator.wakeLock.request('screen');
       document.getElementById('wakeLockBadge').textContent = 'Screen Wake Lock Active';
-    } catch {}
+    } catch (e) {}
   }
   async function releaseWakeLock() {
     if (wakeLock) {
-      await wakeLock.release().catch(() => {});
+      await wakeLock.release().catch(function() {});
       wakeLock = null;
     }
     document.getElementById('wakeLockBadge').textContent = '';
   }
 
-  // Web Audio Tone
-  let audioCtx = null;
-  let toneInterval = null;
+  var audioCtx = null;
+  var toneInterval = null;
   function startTone(type) {
     stopTone();
-    const Ctx = window.AudioContext || window.webkitAudioContext;
+    var Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return;
     audioCtx = new Ctx();
-    const pulse = () => {
+    function pulse() {
       if (!audioCtx) return;
-      const o1 = audioCtx.createOscillator();
-      const o2 = audioCtx.createOscillator();
-      const g = audioCtx.createGain();
+      var o1 = audioCtx.createOscillator();
+      var o2 = audioCtx.createOscillator();
+      var g = audioCtx.createGain();
       o1.frequency.value = 440;
       o2.frequency.value = 480;
       g.gain.value = type === 'ring' ? 0.12 : 0.04;
