@@ -37,10 +37,10 @@
     .overlay.active { display: flex; }
     .video-grid { position: relative; flex: 1; display: flex; align-items: center; justify-content: center; background: #000; border-radius: 16px; overflow: hidden; margin: 16px 0; }
     #remoteVideo { width: 100%; height: 100%; object-fit: cover; }
-    #audioAvatar { width: 110px; height: 110px; border-radius: 50%; background: #1e293b; display: none; align-items: center; justify-content: center; font-size: 42px; border: 2px solid var(--accent); }
+    #audioAvatar { width: 110px; height: 110px; border-radius: 50%; background: #1e293b; display: none; align-items: center; justify-content: center; font-size: 24px; font-weight: bold; border: 2px solid var(--accent); }
     #localVideo { position: absolute; bottom: 12px; right: 12px; width: 96px; height: 136px; object-fit: cover; border-radius: 10px; border: 2px solid var(--accent); background: #1e293b; }
     .controls { display: flex; justify-content: center; gap: 18px; padding-bottom: 12px; }
-    .circle-btn { width: 58px; height: 58px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 22px; }
+    .circle-btn { width: 64px; height: 64px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 14px; }
     .circle-btn.off { background: var(--red) !important; }
     .status-pill { font-size: 11px; color: #38bdf8; margin-top: 4px; }
   </style>
@@ -50,12 +50,12 @@
 <div class="phone">
   <header>
     <div class="header-top">
-      <span style="font-size: 11px; color: var(--muted); font-weight: 700; letter-spacing: 0.5px;">SIGNED P2P ADDRESS</span>
-      <span id="netBadge" class="badge">Initializing...</span>
+      <span style="font-size: 11px; color: var(--muted); font-weight: 700;">SIGNED P2P ADDRESS</span>
+      <span id="netBadge" class="badge">Booting...</span>
     </div>
     <div class="my-id-box">
-      <input id="myIdInput" readonly value="Starting..." />
-      <button onclick="copyMyId()">Copy</button>
+      <input id="myIdInput" readonly value="Generating key..." />
+      <button id="copyBtn">Copy</button>
     </div>
   </header>
 
@@ -64,7 +64,7 @@
       <div style="display:flex; gap:8px; margin-bottom: 18px;">
         <input id="newName" placeholder="Contact Name" />
         <input id="newAddress" placeholder="Paste pk_ Address" />
-        <button onclick="addContact()">+</button>
+        <button id="addBtn">+</button>
       </div>
       <div id="contactList"></div>
     </div>
@@ -72,7 +72,7 @@
     <div id="tab-recents" class="tab-pane">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
         <span style="font-size:13px; color:var(--muted);">Call Log (Stored Locally)</span>
-        <button class="btn-ghost" style="padding:6px 10px; font-size:12px;" onclick="clearHistory()">Clear</button>
+        <button id="clearHistBtn" class="btn-ghost" style="padding:6px 10px; font-size:12px;">Clear</button>
       </div>
       <div id="historyList"></div>
     </div>
@@ -80,32 +80,31 @@
     <div id="tab-settings" class="tab-pane">
       <h4 style="margin-top:0;">Identity & Backup</h4>
       <p style="font-size:13px; color:var(--muted); line-height:1.5;">
-        Your cryptographic keys and contacts are stored locally in this browser. Export a backup before clearing browser data.
+        Your cryptographic keys and contacts are stored locally in this browser.
       </p>
       <div style="display:flex; gap:8px; margin-bottom:16px;">
-        <button class="btn-ghost" style="flex:1;" onclick="exportBackup()">Export Keys & Contacts</button>
-        <button class="btn-ghost" style="flex:1;" onclick="importBackup()">Import Backup</button>
+        <button id="exportBtn" class="btn-ghost" style="flex:1;">Export Backup</button>
+        <button id="importBtn" class="btn-ghost" style="flex:1;">Import Backup</button>
       </div>
-      <button id="installBtn" style="width:100%; display:none;" onclick="triggerInstall()">📲 Install App to Home Screen</button>
     </div>
   </div>
 
   <nav class="bottom-tabs">
-    <button class="active" onclick="switchTab('contacts', this)">👥 Contacts</button>
-    <button onclick="switchTab('recents', this)">🕒 Recents <span id="missedBadge" style="color:var(--red);"></span></button>
-    <button onclick="switchTab('settings', this)">⚙️ Keys</button>
+    <button class="active" data-tab="contacts">Contacts</button>
+    <button data-tab="recents">Recents <span id="missedBadge" style="color:var(--red);"></span></button>
+    <button data-tab="settings">Keys</button>
   </nav>
 </div>
 
 <div id="ringOverlay" class="overlay" style="justify-content: center; text-align: center;">
   <div>
-    <div style="font-size: 13px; color: var(--green); font-weight: 700;">🔐 VERIFIED INCOMING CALL</div>
+    <div style="font-size: 13px; color: var(--green); font-weight: 700;">VERIFIED INCOMING CALL</div>
     <h2 id="callerLabel" style="margin: 12px 0 6px;">Unknown Caller</h2>
     <div id="callerKeyPreview" style="font-size:11px; color:var(--muted); font-family:monospace; margin-bottom:16px;"></div>
     <div id="callTypeLabel" style="color: var(--accent); margin-bottom: 40px; font-weight: 600;">Video Call</div>
     <div class="controls">
-      <button class="circle-btn btn-green" onclick="acceptCall()">📞</button>
-      <button class="circle-btn btn-red" onclick="rejectCall()">✕</button>
+      <button id="acceptBtn" class="circle-btn btn-green">Answer</button>
+      <button id="rejectBtn" class="circle-btn btn-red">Decline</button>
     </div>
   </div>
 </div>
@@ -118,65 +117,95 @@
   </div>
   <div class="video-grid">
     <video id="remoteVideo" autoplay playsinline></video>
-    <div id="audioAvatar">👤</div>
+    <div id="audioAvatar">AUDIO</div>
     <video id="localVideo" autoplay playsinline muted></video>
   </div>
   <div class="controls">
-    <button id="muteBtn" class="circle-btn btn-ghost" onclick="toggleMute()">🎤</button>
-    <button id="camBtn" class="circle-btn btn-ghost" onclick="toggleCam()">📷</button>
-    <button class="circle-btn btn-red" onclick="endCall()">📵</button>
+    <button id="muteBtn" class="circle-btn btn-ghost">Mic</button>
+    <button id="camBtn" class="circle-btn btn-ghost">Cam</button>
+    <button id="endBtn" class="circle-btn btn-red">End</button>
   </div>
 </div>
 
-<script>
-(async function main() {
+<script type="module">
   const idInput = document.getElementById('myIdInput');
   const netBadge = document.getElementById('netBadge');
 
-  try {
-    // 1. Storage helpers (localStorage primary for instant sync boot)
-    const getStore = (k, fallback) => {
-      try { return JSON.parse(localStorage.getItem(k)) ?? fallback; } catch { return fallback; }
-    };
-    const setStore = (k, v) => {
-      try { localStorage.setItem(k, JSON.stringify(v)); } catch {}
-    };
+  function showErr(msg) {
+    idInput.value = 'Err: ' + msg;
+    netBadge.textContent = 'Error';
+    netBadge.style.background = '#7f1d1d';
+    netBadge.style.color = '#fca5a5';
+  }
 
-    // 2. Wake Lock
-    let wakeLock = null;
-    async function requestWakeLock() {
-      if (!('wakeLock' in navigator)) return;
-      try {
-        wakeLock = await navigator.wakeLock.request('screen');
-        document.getElementById('wakeLockBadge').textContent = '☀️ Screen Wake Lock Active';
-      } catch {}
-    }
-    async function releaseWakeLock() {
-      if (wakeLock) { await wakeLock.release().catch(() => {}); wakeLock = null; }
-      document.getElementById('wakeLockBadge').textContent = '';
-    }
+  window.addEventListener('error', (e) => showErr(e.message));
+  window.addEventListener('unhandledrejection', (e) => showErr(e.reason?.message || e.reason));
 
-    // 3. Web Audio Ringtone
-    let audioCtx = null, toneInterval = null;
-    function startTone(type) {
-      stopTone();
-      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      const pulse = () => {
-        if (!audioCtx) return;
-        const o1 = audioCtx.createOscillator(), o2 = audioCtx.createOscillator(), g = audioCtx.createGain();
-        o1.frequency.value = 440; o2.frequency.value = 480;
-        g.gain.value = type === 'ring' ? 0.12 : 0.04;
-        o1.connect(g); o2.connect(g); g.connect(audioCtx.destination);
-        o1.start(); o2.start();
-        setTimeout(() => { o1.stop(); o2.stop(); }, type === 'ring' ? 1200 : 1500);
-      };
-      pulse();
-      toneInterval = setInterval(pulse, type === 'ring' ? 3000 : 4000);
+  function getStore(k, fallback) {
+    try {
+      const raw = localStorage.getItem(k);
+      return raw ? JSON.parse(raw) : fallback;
+    } catch {
+      return fallback;
     }
-    function stopTone() {
-      if (toneInterval) { clearInterval(toneInterval); toneInterval = null; }
-      if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
-    }
+  }
 
-    // 4. Generate / Load ECDSA Keypair Immediately
-    const b64url = {
+  function setStore(k, v) {
+    try {
+      localStorage.setItem(k, JSON.stringify(v));
+    } catch {}
+  }
+
+  function toB64Url(buf) {
+    const bytes = new Uint8Array(buf);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  function fromB64Url(str) {
+    const b64 = str.replace(/-/g, '+').replace(/_/g, '/');
+    const bin = atob(b64);
+    const arr = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+    return arr;
+  }
+
+  // Wake Lock
+  let wakeLock = null;
+  async function requestWakeLock() {
+    if (!('wakeLock' in navigator)) return;
+    try {
+      wakeLock = await navigator.wakeLock.request('screen');
+      document.getElementById('wakeLockBadge').textContent = 'Screen Wake Lock Active';
+    } catch {}
+  }
+  async function releaseWakeLock() {
+    if (wakeLock) {
+      await wakeLock.release().catch(() => {});
+      wakeLock = null;
+    }
+    document.getElementById('wakeLockBadge').textContent = '';
+  }
+
+  // Web Audio Tone
+  let audioCtx = null;
+  let toneInterval = null;
+  function startTone(type) {
+    stopTone();
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    audioCtx = new Ctx();
+    const pulse = () => {
+      if (!audioCtx) return;
+      const o1 = audioCtx.createOscillator();
+      const o2 = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o1.frequency.value = 440;
+      o2.frequency.value = 480;
+      g.gain.value = type === 'ring' ? 0.12 : 0.04;
+      o1.connect(g);
+      o2.connect(g);
+      g.connect(audioCtx.destination);
+      o1.start();
+      o2.start();
