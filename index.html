@@ -146,57 +146,72 @@
   }
   document.addEventListener('pointerdown', unlockAudio, { once: true });
 
-    function buildToneUrl(type) {
-    var rate = 8000, secs = 2.4, total = Math.floor(rate * secs);
-    var buf = new ArrayBuffer(44 + total), view = new DataView(buf), bytes = new Uint8Array(buf);
-    function str(off, s) { for (var i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); }
-    str(0, 'RIFF'); view.setUint32(4, 36 + total, true); str(8, 'WAVE'); str(12, 'fmt ');
-    view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
-    view.setUint32(24, rate, true); view.setUint32(28, rate, true); view.setUint16(32, 1, true);
-    view.setUint16(34, 8, true); str(36, 'data'); view.setUint32(40, total, true);
-    for (var n = 0; n < total; n++) {
-      var t = n / rate, on = false, val = 128;
-      if (type === 'ring') {
-        on = (t < 0.35) || (t >= 0.50 && t < 0.85);
-        if (on) val = 128 + Math.round(48 * Math.sin(2 * Math.PI * 523.25 * t) * (0.7 + 0.3 * Math.sin(2 * Math.PI * 20 * t)));
-      } else {
-        on = (t < 0.85);
-        if (on) val = 128 + Math.round(18 * (Math.sin(2 * Math.PI * 440 * t) + Math.sin(2 * Math.PI * 480 * t)));
+      var ringAudio = new Audio();
+  ringAudio.loop = true;
+  var vibInterval = null;
+
+  function makeToneWav(isRing) {
+    var sr = 16000;
+    var totalSec = isRing ? 2.6 : 3.8;
+    var toneSec = isRing ? 1.0 : 1.4;
+    var f1 = isRing ? 523.25 : 440;
+    var f2 = isRing ? 659.25 : 480;
+    var amp = isRing ? 0.25 : 0.08;
+    var numSamples = Math.floor(sr * totalSec);
+    var buf = new ArrayBuffer(44 + numSamples * 2);
+    var v = new DataView(buf);
+    function str(off, s) { for (var i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i)); }
+    str(0, 'RIFF'); v.setUint32(4, 36 + numSamples * 2, true); str(8, 'WAVE');
+    str(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    str(36, 'data'); v.setUint32(40, numSamples * 2, true);
+    for (var i = 0; i < numSamples; i++) {
+      var t = i / sr;
+      var s = 0;
+      if (t < toneSec) {
+        var env = Math.min(1, t / 0.02, (toneSec - t) / 0.02);
+        s = env * amp * 0.5 * (Math.sin(2 * Math.PI * f1 * t) + Math.sin(2 * Math.PI * f2 * t));
       }
-      bytes.set(Uint8Array.of(val), 44 + n);
+      v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, s)) * 32767, true);
     }
     return URL.createObjectURL(new Blob(Array.of(buf), { type: 'audio/wav' }));
   }
 
-  var ringAudio = new Audio(buildToneUrl('ring')); ringAudio.loop = true;
-  var dialAudio = new Audio(buildToneUrl('dial')); dialAudio.loop = true;
-  var vibInterval = null;
+  var ringWavUrl = makeToneWav(true);
+  var dialWavUrl = makeToneWav(false);
 
   function unlockAudio() {
-    Array.of(ringAudio, dialAudio).forEach(function(a) {
-      a.volume = 0;
-      a.play().then(function() { a.pause(); a.currentTime = 0; a.volume = 1; }).catch(function() {});
-    });
+    if (!ringAudio.src) {
+      ringAudio.src = ringWavUrl;
+      ringAudio.muted = true;
+      ringAudio.play().then(function() {
+        ringAudio.pause();
+        ringAudio.currentTime = 0;
+        ringAudio.muted = false;
+      }).catch(function() {});
+    }
   }
   document.addEventListener('pointerdown', unlockAudio, { once: true });
 
   function startTone(type) {
     stopTone();
     if (type === 'ring' && navigator.vibrate) {
-      navigator.vibrate(Array.of(400, 200, 400));
-      vibInterval = setInterval(function() { navigator.vibrate(Array.of(400, 200, 400)); }, 2400);
+      navigator.vibrate(Array.of(500, 300, 500));
+      vibInterval = setInterval(function() { navigator.vibrate(Array.of(500, 300, 500)); }, 2600);
     }
-    var target = type === 'ring' ? ringAudio : dialAudio;
-    target.volume = 1;
-    target.currentTime = 0;
-    target.play().catch(function() {});
+    ringAudio.muted = false;
+    ringAudio.src = type === 'ring' ? ringWavUrl : dialWavUrl;
+    ringAudio.currentTime = 0;
+    ringAudio.play().catch(function(e) { console.warn('Audio autoplay blocked:', e); });
   }
 
   function stopTone() {
-    Array.of(ringAudio, dialAudio).forEach(function(a) { a.pause(); a.currentTime = 0; });
     if (vibInterval) { clearInterval(vibInterval); vibInterval = null; }
     if (navigator.vibrate) navigator.vibrate(0);
+    ringAudio.pause();
+    ringAudio.currentTime = 0;
   }
+
 
 
   document.querySelectorAll('nav.bottom-tabs button').forEach(function(btn) {
