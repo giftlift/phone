@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0b1120" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>DirectPhone P2P</title>
+  <link rel="manifest" href="./manifest.json" />
+  <style>
+    :root { --bg: #0f172a; --card: #1e293b; --text: #f8fafc; --muted: #94a3b8; --accent: #3b82f6; --green: #22c55e; --red: #ef4444; }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; -webkit-tap-highlight-color: transparent; }
+    body { margin: 0; background: #020617; color: var(--text); display: flex; justify-content: center; height: 100dvh; overflow: hidden; }
+    .phone { width: 100%; max-width: 430px; background: var(--card); display: flex; flex-direction: column; height: 100dvh; box-shadow: 0 10px 30px rgba(0,0,0,0.6); }
+    header { padding: 14px 16px; background: #0b1120; border-bottom: 1px solid #334155; }
+    .header-top { display: flex; justify-content: space-between; align-items: center; }
+    .badge { font-size: 11px; background: #1e3a8a; color: #93c5fd; padding: 3px 8px; border-radius: 99px; font-weight: 600; }
+    .my-id-box { display: flex; gap: 8px; margin-top: 8px; }
+    input { flex: 1; padding: 10px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: var(--text); font-size: 13px; min-width: 0; }
+    button { padding: 10px 14px; border: none; border-radius: 8px; cursor: pointer; font-weight: 600; color: white; background: var(--accent); }
+    button:active { opacity: 0.85; }
+    .btn-green { background: var(--green); }
+    .btn-red { background: var(--red); }
+    .btn-ghost { background: #334155; }
+    .content { padding: 16px; flex: 1; overflow-y: auto; }
+    .tab-pane { display: none; }
+    .tab-pane.active { display: block; }
+    .list-item { display: flex; justify-content: space-between; align-items: center; padding: 12px; background: #0f172a; border-radius: 12px; margin-bottom: 10px; gap: 10px; }
+    .item-info { min-width: 0; flex: 1; }
+    .item-info strong { display: block; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .item-info small { color: var(--muted); font-size: 12px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .call-btns { display: flex; gap: 6px; flex-shrink: 0; }
+    nav.bottom-tabs { display: flex; background: #0b1120; border-top: 1px solid #334155; }
+    nav.bottom-tabs button { flex: 1; background: transparent; border-radius: 0; padding: 14px 8px; color: var(--muted); font-size: 13px; }
+    nav.bottom-tabs button.active { color: var(--accent); border-top: 2px solid var(--accent); }
+    /* Overlays */
+    .overlay { position: fixed; inset: 0; background: #090d16; display: none; flex-direction: column; justify-content: space-between; padding: 24px; z-index: 50; max-width: 430px; margin: 0 auto; }
+    .overlay.active { display: flex; }
+    .video-grid { position: relative; flex: 1; display: flex; align-items: center; justify-content: center; background: #000; border-radius: 16px; overflow: hidden; margin: 16px 0; }
+    #remoteVideo { width: 100%; height: 100%; object-fit: cover; }
+    #audioAvatar { width: 110px; height: 110px; border-radius: 50%; background: #1e293b; display: none; align-items: center; justify-content: center; font-size: 42px; border: 2px solid var(--accent); }
+    #localVideo { position: absolute; bottom: 12px; right: 12px; width: 96px; height: 136px; object-fit: cover; border-radius: 10px; border: 2px solid var(--accent); background: #1e293b; }
+    .controls { display: flex; justify-content: center; gap: 18px; padding-bottom: 12px; }
+    .circle-btn { width: 58px; height: 58px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 22px; }
+    .circle-btn.off { background: var(--red) !important; }
+    .status-pill { font-size: 11px; color: #38bdf8; margin-top: 4px; }
+  </style>
+</head>
+<body>
+
+<div class="phone">
+  <header>
+    <div class="header-top">
+      <span style="font-size: 11px; color: var(--muted); font-weight: 700; letter-spacing: 0.5px;">SIGNED P2P ADDRESS</span>
+      <span class="badge">🔐 IndexedDB Protected</span>
+    </div>
+    <div class="my-id-box">
+      <input id="myIdInput" readonly value="Loading keys..." />
+      <button onclick="copyMyId()">Copy</button>
+    </div>
+  </header>
+
+  <div class="content">
+    <!-- CONTACTS TAB -->
+    <div id="tab-contacts" class="tab-pane active">
+      <div style="display:flex; gap:8px; margin-bottom: 18px;">
+        <input id="newName" placeholder="Contact Name" />
+        <input id="newAddress" placeholder="Paste pk_ Address" />
+        <button onclick="addContact()">+</button>
+      </div>
+      <div id="contactList"></div>
+    </div>
+
+    <!-- RECENTS TAB -->
+    <div id="tab-recents" class="tab-pane">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+        <span style="font-size:13px; color:var(--muted);">Call Log (Stored Locally)</span>
+        <button class="btn-ghost" style="padding:6px 10px; font-size:12px;" onclick="clearHistory()">Clear</button>
+      </div>
+      <div id="historyList"></div>
+    </div>
+
+    <!-- SETTINGS / BACKUP TAB -->
+    <div id="tab-settings" class="tab-pane">
+      <h4 style="margin-top:0;">Identity, Storage & Wake Lock</h4>
+      <p style="font-size:13px; color:var(--muted); line-height:1.5;">
+        Your cryptographic keys and contacts are stored in <strong>IndexedDB</strong> with persistent storage enabled so mobile browsers won't purge your number.
+      </p>
+      <div id="storageStatus" style="font-size:12px; color:#38bdf8; margin-bottom:14px;"></div>
+      <div style="display:flex; gap:8px; margin-bottom:16px;">
+        <button class="btn-ghost" style="flex:1;" onclick="exportBackup()">Export Keys & Contacts</button>
+        <button class="btn-ghost" style="flex:1;" onclick="importBackup()">Import Backup</button>
+      </div>
+      <button id="installBtn" style="width:100%; display:none;" onclick="triggerInstall()">📲 Install App to Home Screen</button>
+    </div>
+  </div>
+
+  <nav class="bottom-tabs">
+    <button class="active" onclick="switchTab('contacts', this)">👥 Contacts</button>
+    <button onclick="switchTab('recents', this)">🕒 Recents <span id="missedBadge" style="color:var(--red);"></span></button>
+    <button onclick="switchTab('settings', this)">⚙️ Keys</button>
+  </nav>
+</div>
+
+<!-- Incoming Ring Screen -->
+<div id="ringOverlay" class="overlay" style="justify-content: center; text-align: center;">
+  <div>
+    <div style="font-size: 13px; color: var(--green); font-weight: 700;">🔐 CRYPTOGRAPHICALLY VERIFIED CALL</div>
+    <h2 id="callerLabel" style="margin: 12px 0 6px;">Unknown Caller</h2>
+    <div id="callerKeyPreview" style="font-size:11px; color:var(--muted); font-family:monospace; margin-bottom:16px;"></div>
+    <div id="callTypeLabel" style="color: var(--accent); margin-bottom: 40px; font-weight: 600;">Video Call</div>
+    <div class="controls">
+      <button class="circle-btn btn-green" onclick="acceptCall()">📞</button>
+      <button class="circle-btn btn-red" onclick="rejectCall()">✕</button>
+    </div>
+  </div>
+</div>
+
+<!-- Active Call Screen -->
+<div id="callOverlay" class="overlay">
+  <div style="text-align:center;">
+    <strong id="activePeerName" style="font-size:18px;">Calling...</strong>
+    <div id="callStatus" style="font-size: 12px; color: var(--muted); margin-top:4px;">Ringing peer...</div>
+    <div id="wakeLockBadge" class="status-pill"></div>
+  </div>
+  <div class="video-grid">
+    <video id="remoteVideo" autoplay playsinline></video>
+    <div id="audioAvatar">👤</div>
+    <video id="localVideo" autoplay playsinline muted></video>
+  </div>
+  <div class="controls">
+    <button id="muteBtn" class="circle-btn btn-ghost" onclick="toggleMute()">🎤</button>
+    <button id="camBtn" class="circle-btn btn-ghost" onclick="toggleCam()">📷</button>
+    <button class="circle-btn btn-red" onclick="endCall()">📵</button>
+  </div>
+</div>
+
+<script type="module">
+  import { joinRoom } from 'https://esm.sh';
+
+  // --- 0. Register Service Worker & Install Prompt ---
+  if ('serviceWorker' in navigator) {
+    navigator.serviceWorker.register('./sw.js').catch(console.error);
+  }
+
+  let deferredPrompt;
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredPrompt = e;
+    document.getElementById('installBtn').style.display = 'block';
+  });
+  window.triggerInstall = async () => {
+    if (!deferredPrompt) return;
+    deferredPrompt.prompt();
+    await deferredPrompt.userChoice;
+    deferredPrompt = null;
+    document.getElementById('installBtn').style.display = 'none';
+  };
+
+  // --- 1. Persistent IndexedDB Helper (Prevents iOS 7-Day Purges) ---
+  const dbPromise = new Promise((resolve, reject) => {
+    const req = indexedDB.open('DirectPhoneDB', 1);
+    req.onupgradeneeded = () => req.result.createObjectStore('kv');
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+
+  async function dbGet(key) {
+    const db = await dbPromise;
+    return new Promise((res, rej) => {
+      const tx = db.transaction('kv', 'readonly');
+      const req = tx.objectStore('kv').get(key);
+      req.onsuccess = () => res(req.result);
+      req.onerror = () => rej(req.error);
+    });
+  }
+
+  async function dbSet(key, val) {
+    const db = await dbPromise;
+    return new Promise((res, rej) => {
+      const tx = db.transaction('kv', 'readwrite');
+      tx.objectStore('kv').put(val, key);
+      tx.oncomplete = () => res();
+      tx.onerror = () => rej(tx.error);
+    });
+  }
+
+  // Request OS persistent storage permission
+  if (navigator.storage && navigator.storage.persist) {
