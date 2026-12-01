@@ -130,8 +130,10 @@
   var myId = readStore('dp_perm_id', '');
   if (!myId) { myId = 'dp-' + Math.random().toString(36).slice(2, 8) + '-' + Math.random().toString(36).slice(2, 8); writeStore('dp_perm_id', myId); }
   idInput.value = myId;
-  var contacts = readStore('dp_contacts', Array.of());
-  var history = readStore('dp_history', Array.of());
+    var contacts = readStore('dp_contacts', Array.of());
+  var callLog = readStore('dp_history', Array.of());
+  if (!Array.isArray(contacts)) contacts = Array.of();
+  if (!Array.isArray(callLog)) callLog = Array.of();
   var pc = null, localStream = null, incomingOffer = null, remotePeerId = null, mqttWs = null, wakeLock = null;
   async function requestWakeLock() { if ('wakeLock' in navigator) { try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {} } }
   async function releaseWakeLock() { if (wakeLock) { await wakeLock.release().catch(function() {}); wakeLock = null; } }
@@ -172,11 +174,11 @@
     contacts.push({ name: name, addr: addr }); writeStore('dp_contacts', contacts);
     document.getElementById('newName').value = ''; document.getElementById('newAddress').value = ''; renderContacts();
   };
-  document.getElementById('clearHistBtn').onclick = function() { history = Array.of(); writeStore('dp_history', history); renderHistory(); };
+  document.getElementById('clearHistBtn').onclick = function() { callLog = Array.of(); writeStore('dp_history', callLog); renderHistory(); };
   function logCall(addr, direction, audioOnly) {
     var known = contacts.find(function(c) { return c.addr === addr; });
-    history.unshift({ name: known ? known.name : addr, addr: addr, direction: direction, audioOnly: audioOnly, time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
-    history = history.slice(0, 40); writeStore('dp_history', history);
+    callLog.unshift({ name: known ? known.name : addr, addr: addr, direction: direction, audioOnly: audioOnly, time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) });
+    callLog = callLog.slice(0, 40); writeStore('dp_history', callLog);
     if (direction === 'missed') document.getElementById('missedBadge').textContent = '*';
     renderHistory();
   }
@@ -195,9 +197,9 @@
   }
   function renderHistory() {
     var box = document.getElementById('historyList');
-    box.innerHTML = history.length ? '' : '<p style="color:var(--muted);text-align:center;font-size:14px;">No call history.</p>';
+    box.innerHTML = callLog.length ? '' : '<p style="color:var(--muted);text-align:center;font-size:14px;">No call history.</p>';
     var labels = { outgoing: 'Outgoing', incoming: 'Incoming', missed: 'Missed' };
-    history.forEach(function(h) {
+    callLog.forEach(function(h) {
       var div = document.createElement('div'); div.className = 'list-item';
       div.innerHTML = '<div class="item-info"><strong></strong><small></small></div><div class="call-btns"><button class="btn-green a">Audio</button><button class="v">Video</button></div>';
       var title = div.querySelector('strong'); title.textContent = h.name;
@@ -209,6 +211,7 @@
     });
   }
   renderContacts(); renderHistory();
+
   function mqttEncodeStr(s) { var b = new TextEncoder().encode(s); return Array.of(b.length >> 8, b.length & 255).concat(Array.from(b)); }
   function mqttRemainingLen(len) { var out = Array.of(); do { var d = len % 128; len = Math.floor(len / 128); if (len > 0) d |= 128; out.push(d); } while (len > 0); return out; }
   function mqttConnectPacket(clientId) { var body = Array.of(0, 4, 77, 81, 84, 84, 4, 2, 0, 60).concat(mqttEncodeStr(clientId)); return new Uint8Array(Array.of(0x10).concat(mqttRemainingLen(body.length), body)); }
