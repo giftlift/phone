@@ -193,24 +193,36 @@
   }
   document.addEventListener('pointerdown', unlockAudio, { once: true });
 
+    var isRinging = false;
+  ringAudio.onended = function() {
+    if (isRinging) {
+      ringAudio.currentTime = 0;
+      ringAudio.play().catch(function() {});
+    }
+  };
+
   function startTone(type) {
     stopTone();
+    isRinging = true;
     if (type === 'ring' && navigator.vibrate) {
       navigator.vibrate(Array.of(500, 300, 500));
-      vibInterval = setInterval(function() { navigator.vibrate(Array.of(500, 300, 500)); }, 2600);
+      vibInterval = setInterval(function() { if (isRinging) navigator.vibrate(Array.of(500, 300, 500)); }, 2600);
     }
     ringAudio.muted = false;
     ringAudio.src = type === 'ring' ? ringWavUrl : dialWavUrl;
+    ringAudio.loop = true;
     ringAudio.currentTime = 0;
-    ringAudio.play().catch(function(e) { console.warn('Audio autoplay blocked:', e); });
+    ringAudio.play().catch(function(e) { console.warn('Audio blocked:', e); });
   }
 
   function stopTone() {
+    isRinging = false;
     if (vibInterval) { clearInterval(vibInterval); vibInterval = null; }
     if (navigator.vibrate) navigator.vibrate(0);
     ringAudio.pause();
     ringAudio.currentTime = 0;
   }
+
 
 
 
