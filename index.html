@@ -5,7 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <meta name="theme-color" content="#0b1120" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>DirectPhone P2P</title>
   <link rel="manifest" href="./manifest.json" />
   <style>
@@ -34,7 +33,6 @@
     nav.bottom-tabs { display: flex; background: #0b1120; border-top: 1px solid #334155; }
     nav.bottom-tabs button { flex: 1; background: transparent; border-radius: 0; padding: 14px 8px; color: var(--muted); font-size: 13px; }
     nav.bottom-tabs button.active { color: var(--accent); border-top: 2px solid var(--accent); }
-    /* Overlays */
     .overlay { position: fixed; inset: 0; background: #090d16; display: none; flex-direction: column; justify-content: space-between; padding: 24px; z-index: 50; max-width: 430px; margin: 0 auto; }
     .overlay.active { display: flex; }
     .video-grid { position: relative; flex: 1; display: flex; align-items: center; justify-content: center; background: #000; border-radius: 16px; overflow: hidden; margin: 16px 0; }
@@ -53,16 +51,15 @@
   <header>
     <div class="header-top">
       <span style="font-size: 11px; color: var(--muted); font-weight: 700; letter-spacing: 0.5px;">SIGNED P2P ADDRESS</span>
-      <span class="badge">🔐 IndexedDB Protected</span>
+      <span id="netBadge" class="badge">Initializing...</span>
     </div>
     <div class="my-id-box">
-      <input id="myIdInput" readonly value="Loading keys..." />
+      <input id="myIdInput" readonly value="Starting..." />
       <button onclick="copyMyId()">Copy</button>
     </div>
   </header>
 
   <div class="content">
-    <!-- CONTACTS TAB -->
     <div id="tab-contacts" class="tab-pane active">
       <div style="display:flex; gap:8px; margin-bottom: 18px;">
         <input id="newName" placeholder="Contact Name" />
@@ -72,7 +69,6 @@
       <div id="contactList"></div>
     </div>
 
-    <!-- RECENTS TAB -->
     <div id="tab-recents" class="tab-pane">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
         <span style="font-size:13px; color:var(--muted);">Call Log (Stored Locally)</span>
@@ -81,13 +77,11 @@
       <div id="historyList"></div>
     </div>
 
-    <!-- SETTINGS / BACKUP TAB -->
     <div id="tab-settings" class="tab-pane">
-      <h4 style="margin-top:0;">Identity, Storage & Wake Lock</h4>
+      <h4 style="margin-top:0;">Identity & Backup</h4>
       <p style="font-size:13px; color:var(--muted); line-height:1.5;">
-        Your cryptographic keys and contacts are stored in <strong>IndexedDB</strong> with persistent storage enabled so mobile browsers won't purge your number.
+        Your cryptographic keys and contacts are stored locally in this browser. Export a backup before clearing browser data.
       </p>
-      <div id="storageStatus" style="font-size:12px; color:#38bdf8; margin-bottom:14px;"></div>
       <div style="display:flex; gap:8px; margin-bottom:16px;">
         <button class="btn-ghost" style="flex:1;" onclick="exportBackup()">Export Keys & Contacts</button>
         <button class="btn-ghost" style="flex:1;" onclick="importBackup()">Import Backup</button>
@@ -103,10 +97,9 @@
   </nav>
 </div>
 
-<!-- Incoming Ring Screen -->
 <div id="ringOverlay" class="overlay" style="justify-content: center; text-align: center;">
   <div>
-    <div style="font-size: 13px; color: var(--green); font-weight: 700;">🔐 CRYPTOGRAPHICALLY VERIFIED CALL</div>
+    <div style="font-size: 13px; color: var(--green); font-weight: 700;">🔐 VERIFIED INCOMING CALL</div>
     <h2 id="callerLabel" style="margin: 12px 0 6px;">Unknown Caller</h2>
     <div id="callerKeyPreview" style="font-size:11px; color:var(--muted); font-family:monospace; margin-bottom:16px;"></div>
     <div id="callTypeLabel" style="color: var(--accent); margin-bottom: 40px; font-weight: 600;">Video Call</div>
@@ -117,7 +110,6 @@
   </div>
 </div>
 
-<!-- Active Call Screen -->
 <div id="callOverlay" class="overlay">
   <div style="text-align:center;">
     <strong id="activePeerName" style="font-size:18px;">Calling...</strong>
@@ -136,512 +128,55 @@
   </div>
 </div>
 
-<script type="module">
-  // --- 0. Register Service Worker & Install Prompt ---
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js').catch(console.error);
-  }
+<script>
+(async function main() {
+  const idInput = document.getElementById('myIdInput');
+  const netBadge = document.getElementById('netBadge');
 
-  let deferredPrompt;
-  window.addEventListener('beforeinstallprompt', (e) => {
-    e.preventDefault();
-    deferredPrompt = e;
-    document.getElementById('installBtn').style.display = 'block';
-  });
-  window.triggerInstall = async () => {
-    if (!deferredPrompt) return;
-    deferredPrompt.prompt();
-    await deferredPrompt.userChoice;
-    deferredPrompt = null;
-    document.getElementById('installBtn').style.display = 'none';
-  };
+  try {
+    // 1. Storage helpers (localStorage primary for instant sync boot)
+    const getStore = (k, fallback) => {
+      try { return JSON.parse(localStorage.getItem(k)) ?? fallback; } catch { return fallback; }
+    };
+    const setStore = (k, v) => {
+      try { localStorage.setItem(k, JSON.stringify(v)); } catch {}
+    };
 
-  // --- 1. Persistent IndexedDB Helper (With LocalStorage Fallback) ---
-  let memFallback = {};
-  const dbPromise = new Promise((resolve) => {
-    try {
-      const req = indexedDB.open('DirectPhoneDB', 1);
-      req.onupgradeneeded = () => req.result.createObjectStore('kv');
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
-    } catch {
-      resolve(null);
+    // 2. Wake Lock
+    let wakeLock = null;
+    async function requestWakeLock() {
+      if (!('wakeLock' in navigator)) return;
+      try {
+        wakeLock = await navigator.wakeLock.request('screen');
+        document.getElementById('wakeLockBadge').textContent = '☀️ Screen Wake Lock Active';
+      } catch {}
     }
-  });
-
-  async function dbGet(key) {
-    const db = await dbPromise;
-    if (!db) return JSON.parse(localStorage.getItem(key) || 'null') ?? memFallback[key];
-    return new Promise((res) => {
-      const tx = db.transaction('kv', 'readonly');
-      const req = tx.objectStore('kv').get(key);
-      req.onsuccess = () => res(req.result);
-      req.onerror = () => res(null);
-    });
-  }
-
-  async function dbSet(key, val) {
-    const db = await dbPromise;
-    if (!db) {
-      try { localStorage.setItem(key, JSON.stringify(val)); } catch { memFallback[key] = val; }
-      return;
-    }
-    return new Promise((res) => {
-      const tx = db.transaction('kv', 'readwrite');
-      tx.objectStore('kv').put(val, key);
-      tx.oncomplete = () => res();
-      tx.onerror = () => res();
-    });
-  }
-
-  if (navigator.storage && navigator.storage.persist) {
-    navigator.storage.persist().then((granted) => {
-      document.getElementById('storageStatus').textContent = granted
-        ? '✅ Persistent OS storage granted'
-        : 'ℹ️ Standard IndexedDB storage active';
-    }).catch(() => {});
-  }
-
-  // --- 2. Screen Wake Lock API ---
-  let wakeLock = null;
-  async function requestWakeLock() {
-    if (!('wakeLock' in navigator)) return;
-    try {
-      wakeLock = await navigator.wakeLock.request('screen');
-      document.getElementById('wakeLockBadge').textContent = '☀️ Screen Wake Lock Active';
-      wakeLock.addEventListener('release', () => {
-        document.getElementById('wakeLockBadge').textContent = '';
-      });
-    } catch {}
-  }
-
-  async function releaseWakeLock() {
-    if (wakeLock) {
-      await wakeLock.release().catch(() => {});
-      wakeLock = null;
+    async function releaseWakeLock() {
+      if (wakeLock) { await wakeLock.release().catch(() => {}); wakeLock = null; }
       document.getElementById('wakeLockBadge').textContent = '';
     }
-  }
 
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && activeRoom) requestWakeLock();
-  });
-
-  // --- 3. Web Audio Synthesizer ---
-  let audioCtx = null, toneInterval = null;
-  function startTone(type) {
-    stopTone();
-    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    const playPulse = () => {
-      if (!audioCtx) return;
-      const osc1 = audioCtx.createOscillator(), osc2 = audioCtx.createOscillator(), gain = audioCtx.createGain();
-      osc1.frequency.value = 440; osc2.frequency.value = 480;
-      gain.gain.value = type === 'ring' ? 0.12 : 0.04;
-      osc1.connect(gain); osc2.connect(gain); gain.connect(audioCtx.destination);
-      osc1.start(); osc2.start();
-      setTimeout(() => { osc1.stop(); osc2.stop(); }, type === 'ring' ? 1200 : 1500);
-    };
-    playPulse();
-    toneInterval = setInterval(playPulse, type === 'ring' ? 3000 : 4000);
-  }
-  function stopTone() {
-    if (toneInterval) { clearInterval(toneInterval); toneInterval = null; }
-    if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
-  }
-
-  // --- 4. Cryptographic Identity (Runs Immediately Offline) ---
-  const b64url = {
-    enc: (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),
-    dec: (str) => Uint8Array.from(atob(str.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))
-  };
-
-  let keyPair, myPublicAddress;
-  async function initIdentity() {
-    if (!window.crypto || !window.crypto.subtle) {
-      throw new Error('Web Crypto requires HTTPS');
-    }
-    const saved = await dbGet('p2p_keypair_jwk');
-    if (saved) {
-      keyPair = {
-        publicKey: await crypto.subtle.importKey('jwk', saved.pub, { name: 'ECDSA', namedCurve: 'P-256' }, true, ['verify']),
-        privateKey: await crypto.subtle.importKey('jwk', saved.priv, { name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign'])
+    // 3. Web Audio Ringtone
+    let audioCtx = null, toneInterval = null;
+    function startTone(type) {
+      stopTone();
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const pulse = () => {
+        if (!audioCtx) return;
+        const o1 = audioCtx.createOscillator(), o2 = audioCtx.createOscillator(), g = audioCtx.createGain();
+        o1.frequency.value = 440; o2.frequency.value = 480;
+        g.gain.value = type === 'ring' ? 0.12 : 0.04;
+        o1.connect(g); o2.connect(g); g.connect(audioCtx.destination);
+        o1.start(); o2.start();
+        setTimeout(() => { o1.stop(); o2.stop(); }, type === 'ring' ? 1200 : 1500);
       };
-    } else {
-      keyPair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
-      await dbSet('p2p_keypair_jwk', {
-        pub: await crypto.subtle.exportKey('jwk', keyPair.publicKey),
-        priv: await crypto.subtle.exportKey('jwk', keyPair.privateKey)
-      });
+      pulse();
+      toneInterval = setInterval(pulse, type === 'ring' ? 3000 : 4000);
     }
-    const rawPub = await crypto.subtle.exportKey('raw', keyPair.publicKey);
-    myPublicAddress = 'pk_' + b64url.enc(rawPub);
-    document.getElementById('myIdInput').value = myPublicAddress;
-  }
-
-  async function signPayload(payloadObj) {
-    const data = new TextEncoder().encode(JSON.stringify(payloadObj));
-    const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, keyPair.privateKey, data);
-    return b64url.enc(sig);
-  }
-
-  async function verifyPayload(pubAddress, payloadObj, sigB64) {
-    try {
-      if (!pubAddress.startsWith('pk_')) return false;
-      const rawPub = b64url.dec(pubAddress.slice(3));
-      const pubKey = await crypto.subtle.importKey('raw', rawPub, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
-      const data = new TextEncoder().encode(JSON.stringify(payloadObj));
-      return await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, pubKey, b64url.dec(sigB64), data);
-    } catch { return false; }
-  }
-
-  // --- 5. Contacts & Call History ---
-  let contacts = [], history = [];
-  let activeRoom = null, localStream = null, incomingOffer = null, ringTimeout = null, joinRoomFn = null;
-
-  window.switchTab = (name, btn) => {
-    document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
-    document.querySelectorAll('nav.bottom-tabs button').forEach(b => b.classList.remove('active'));
-    document.getElementById('tab-' + name).classList.add('active');
-    btn.classList.add('active');
-    if (name === 'recents') { document.getElementById('missedBadge').textContent = ''; renderHistory(); }
-  };
-
-  window.copyMyId = () => {
-    if (!myPublicAddress) return;
-    navigator.clipboard.writeText(myPublicAddress);
-    alert('Public key address copied!');
-  };
-
-  window.addContact = async () => {
-    const name = document.getElementById('newName').value.trim();
-    const address = document.getElementById('newAddress').value.trim();
-    if (!name || !address.startsWith('pk_')) return alert('Enter a name and valid pk_ address.');
-    contacts.push({ name, address });
-    await dbSet('p2p_contacts', contacts);
-    document.getElementById('newName').value = '';
-    document.getElementById('newAddress').value = '';
-    renderContacts();
-  };
-
-  window.deleteContact = async (i) => {
-    contacts.splice(i, 1);
-    await dbSet('p2p_contacts', contacts);
-    renderContacts();
-  };
-
-  async function logCall(address, direction, audioOnly) {
-    const known = contacts.find(c => c.address === address);
-    history.unshift({
-      name: known ? known.name : 'Unknown',
-      address, direction, audioOnly,
-      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    });
-    history = history.slice(0, 40);
-    await dbSet('p2p_history', history);
-    if (direction === 'missed') document.getElementById('missedBadge').textContent = '•';
-    renderHistory();
-  }
-
-  window.clearHistory = async () => {
-    history = [];
-    await dbSet('p2p_history', []);
-    renderHistory();
-  };
-
-  function renderContacts() {
-    const el = document.getElementById('contactList');
-    el.innerHTML = contacts.length ? '' : '<p style="color:var(--muted);font-size:14px;text-align:center;">No contacts yet.</p>';
-    contacts.forEach((c, i) => {
-      el.innerHTML += `
-        <div class="list-item">
-          <div class="item-info"><strong>${c.name}</strong><small>${c.address}</small></div>
-          <div class="call-btns">
-            <button class="btn-green" onclick="startCall('${c.address}', '${c.name}', true)">📞</button>
-            <button onclick="startCall('${c.address}', '${c.name}', false)">📹</button>
-            <button class="btn-ghost" onclick="deleteContact(${i})">🗑</button>
-          </div>
-        </div>`;
-    });
-  }
-
-  function renderHistory() {
-    const el = document.getElementById('historyList');
-    const icons = { outgoing: '↗️', incoming: '↙️', missed: '❌ Missed' };
-    el.innerHTML = history.length ? '' : '<p style="color:var(--muted);font-size:14px;text-align:center;">No call history.</p>';
-    history.forEach(h => {
-      el.innerHTML += `
-        <div class="list-item">
-          <div class="item-info">
-            <strong style="color:${h.direction === 'missed' ? 'var(--red)' : 'inherit'}">${h.name}</strong>
-            <small>${icons[h.direction]} • ${h.audioOnly ? 'Audio' : 'Video'} • ${h.time}</small>
-          </div>
-          <div class="call-btns">
-            <button class="btn-green" onclick="startCall('${h.address}', '${h.name}', true)">📞</button>
-            <button onclick="startCall('${h.address}', '${h.name}', false)">📹</button>
-          </div>
-        </div>`;
-    });
-  }
-
-  // --- 6. Boot Sequence with Error Reporting ---
-  const APP_ID = 'directphone-signed-p2p-v2';
-  try {
-    await initIdentity();
-    contacts = (await dbGet('p2p_contacts')) || [];
-    history = (await dbGet('p2p_history')) || [];
-    renderContacts();
-<script type="module">
-  // --- 0. Register Service Worker & Install Prompt ---
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('./sw.js').catch(console.error);
-  }
-
-  let deferredPrompt;
-  window.addEventListener('beforeinstallprompt', (e) => {
-    e.preventDefault();
-    deferredPrompt = e;
-    document.getElementById('installBtn').style.display = 'block';
-  });
-  window.triggerInstall = async () => {
-    if (!deferredPrompt) return;
-    deferredPrompt.prompt();
-    await deferredPrompt.userChoice;
-    deferredPrompt = null;
-    document.getElementById('installBtn').style.display = 'none';
-  };
-
-  // --- 1. Persistent IndexedDB Helper (With LocalStorage Fallback) ---
-  let memFallback = {};
-  const dbPromise = new Promise((resolve) => {
-    try {
-      const req = indexedDB.open('DirectPhoneDB', 1);
-      req.onupgradeneeded = () => req.result.createObjectStore('kv');
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
-    } catch {
-      resolve(null);
+    function stopTone() {
+      if (toneInterval) { clearInterval(toneInterval); toneInterval = null; }
+      if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
     }
-  });
 
-  async function dbGet(key) {
-    const db = await dbPromise;
-    if (!db) return JSON.parse(localStorage.getItem(key) || 'null') ?? memFallback[key];
-    return new Promise((res) => {
-      const tx = db.transaction('kv', 'readonly');
-      const req = tx.objectStore('kv').get(key);
-      req.onsuccess = () => res(req.result);
-      req.onerror = () => res(null);
-    });
-  }
-
-  async function dbSet(key, val) {
-    const db = await dbPromise;
-    if (!db) {
-      try { localStorage.setItem(key, JSON.stringify(val)); } catch { memFallback[key] = val; }
-      return;
-    }
-    return new Promise((res) => {
-      const tx = db.transaction('kv', 'readwrite');
-      tx.objectStore('kv').put(val, key);
-      tx.oncomplete = () => res();
-      tx.onerror = () => res();
-    });
-  }
-
-  if (navigator.storage && navigator.storage.persist) {
-    navigator.storage.persist().then((granted) => {
-      document.getElementById('storageStatus').textContent = granted
-        ? '✅ Persistent OS storage granted'
-        : 'ℹ️ Standard IndexedDB storage active';
-    }).catch(() => {});
-  }
-
-  // --- 2. Screen Wake Lock API ---
-  let wakeLock = null;
-  async function requestWakeLock() {
-    if (!('wakeLock' in navigator)) return;
-    try {
-      wakeLock = await navigator.wakeLock.request('screen');
-      document.getElementById('wakeLockBadge').textContent = '☀️ Screen Wake Lock Active';
-      wakeLock.addEventListener('release', () => {
-        document.getElementById('wakeLockBadge').textContent = '';
-      });
-    } catch {}
-  }
-
-  async function releaseWakeLock() {
-    if (wakeLock) {
-      await wakeLock.release().catch(() => {});
-      wakeLock = null;
-      document.getElementById('wakeLockBadge').textContent = '';
-    }
-  }
-
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && activeRoom) requestWakeLock();
-  });
-
-  // --- 3. Web Audio Synthesizer ---
-  let audioCtx = null, toneInterval = null;
-  function startTone(type) {
-    stopTone();
-    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    const playPulse = () => {
-      if (!audioCtx) return;
-      const osc1 = audioCtx.createOscillator(), osc2 = audioCtx.createOscillator(), gain = audioCtx.createGain();
-      osc1.frequency.value = 440; osc2.frequency.value = 480;
-      gain.gain.value = type === 'ring' ? 0.12 : 0.04;
-      osc1.connect(gain); osc2.connect(gain); gain.connect(audioCtx.destination);
-      osc1.start(); osc2.start();
-      setTimeout(() => { osc1.stop(); osc2.stop(); }, type === 'ring' ? 1200 : 1500);
-    };
-    playPulse();
-    toneInterval = setInterval(playPulse, type === 'ring' ? 3000 : 4000);
-  }
-  function stopTone() {
-    if (toneInterval) { clearInterval(toneInterval); toneInterval = null; }
-    if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
-  }
-
-  // --- 4. Cryptographic Identity (Runs Immediately Offline) ---
-  const b64url = {
-    enc: (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),
-    dec: (str) => Uint8Array.from(atob(str.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0))
-  };
-
-  let keyPair, myPublicAddress;
-  async function initIdentity() {
-    if (!window.crypto || !window.crypto.subtle) {
-      throw new Error('Web Crypto requires HTTPS');
-    }
-    const saved = await dbGet('p2p_keypair_jwk');
-    if (saved) {
-      keyPair = {
-        publicKey: await crypto.subtle.importKey('jwk', saved.pub, { name: 'ECDSA', namedCurve: 'P-256' }, true, ['verify']),
-        privateKey: await crypto.subtle.importKey('jwk', saved.priv, { name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign'])
-      };
-    } else {
-      keyPair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
-      await dbSet('p2p_keypair_jwk', {
-        pub: await crypto.subtle.exportKey('jwk', keyPair.publicKey),
-        priv: await crypto.subtle.exportKey('jwk', keyPair.privateKey)
-      });
-    }
-    const rawPub = await crypto.subtle.exportKey('raw', keyPair.publicKey);
-    myPublicAddress = 'pk_' + b64url.enc(rawPub);
-    document.getElementById('myIdInput').value = myPublicAddress;
-  }
-
-  async function signPayload(payloadObj) {
-    const data = new TextEncoder().encode(JSON.stringify(payloadObj));
-    const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, keyPair.privateKey, data);
-    return b64url.enc(sig);
-  }
-
-  async function verifyPayload(pubAddress, payloadObj, sigB64) {
-    try {
-      if (!pubAddress.startsWith('pk_')) return false;
-      const rawPub = b64url.dec(pubAddress.slice(3));
-      const pubKey = await crypto.subtle.importKey('raw', rawPub, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
-      const data = new TextEncoder().encode(JSON.stringify(payloadObj));
-      return await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, pubKey, b64url.dec(sigB64), data);
-    } catch { return false; }
-  }
-
-  // --- 5. Contacts & Call History ---
-  let contacts = [], history = [];
-  let activeRoom = null, localStream = null, incomingOffer = null, ringTimeout = null, joinRoomFn = null;
-
-  window.switchTab = (name, btn) => {
-    document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
-    document.querySelectorAll('nav.bottom-tabs button').forEach(b => b.classList.remove('active'));
-    document.getElementById('tab-' + name).classList.add('active');
-    btn.classList.add('active');
-    if (name === 'recents') { document.getElementById('missedBadge').textContent = ''; renderHistory(); }
-  };
-
-  window.copyMyId = () => {
-    if (!myPublicAddress) return;
-    navigator.clipboard.writeText(myPublicAddress);
-    alert('Public key address copied!');
-  };
-
-  window.addContact = async () => {
-    const name = document.getElementById('newName').value.trim();
-    const address = document.getElementById('newAddress').value.trim();
-    if (!name || !address.startsWith('pk_')) return alert('Enter a name and valid pk_ address.');
-    contacts.push({ name, address });
-    await dbSet('p2p_contacts', contacts);
-    document.getElementById('newName').value = '';
-    document.getElementById('newAddress').value = '';
-    renderContacts();
-  };
-
-  window.deleteContact = async (i) => {
-    contacts.splice(i, 1);
-    await dbSet('p2p_contacts', contacts);
-    renderContacts();
-  };
-
-  async function logCall(address, direction, audioOnly) {
-    const known = contacts.find(c => c.address === address);
-    history.unshift({
-      name: known ? known.name : 'Unknown',
-      address, direction, audioOnly,
-      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    });
-    history = history.slice(0, 40);
-    await dbSet('p2p_history', history);
-    if (direction === 'missed') document.getElementById('missedBadge').textContent = '•';
-    renderHistory();
-  }
-
-  window.clearHistory = async () => {
-    history = [];
-    await dbSet('p2p_history', []);
-    renderHistory();
-  };
-
-  function renderContacts() {
-    const el = document.getElementById('contactList');
-    el.innerHTML = contacts.length ? '' : '<p style="color:var(--muted);font-size:14px;text-align:center;">No contacts yet.</p>';
-    contacts.forEach((c, i) => {
-      el.innerHTML += `
-        <div class="list-item">
-          <div class="item-info"><strong>${c.name}</strong><small>${c.address}</small></div>
-          <div class="call-btns">
-            <button class="btn-green" onclick="startCall('${c.address}', '${c.name}', true)">📞</button>
-            <button onclick="startCall('${c.address}', '${c.name}', false)">📹</button>
-            <button class="btn-ghost" onclick="deleteContact(${i})">🗑</button>
-          </div>
-        </div>`;
-    });
-  }
-
-  function renderHistory() {
-    const el = document.getElementById('historyList');
-    const icons = { outgoing: '↗️', incoming: '↙️', missed: '❌ Missed' };
-    el.innerHTML = history.length ? '' : '<p style="color:var(--muted);font-size:14px;text-align:center;">No call history.</p>';
-    history.forEach(h => {
-      el.innerHTML += `
-        <div class="list-item">
-          <div class="item-info">
-            <strong style="color:${h.direction === 'missed' ? 'var(--red)' : 'inherit'}">${h.name}</strong>
-            <small>${icons[h.direction]} • ${h.audioOnly ? 'Audio' : 'Video'} • ${h.time}</small>
-          </div>
-          <div class="call-btns">
-            <button class="btn-green" onclick="startCall('${h.address}', '${h.name}', true)">📞</button>
-            <button onclick="startCall('${h.address}', '${h.name}', false)">📹</button>
-          </div>
-        </div>`;
-    });
-  }
-
-  // --- 6. Boot Sequence with Error Reporting ---
-  const APP_ID = 'directphone-signed-p2p-v2';
-  try {
-    await initIdentity();
-    contacts = (await dbGet('p2p_contacts')) || [];
-    history = (await dbGet('p2p_history')) || [];
-    renderContacts();
-
+    // 4. Generate / Load ECDSA Keypair Immediately
+    const b64url = {
