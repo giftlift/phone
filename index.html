@@ -182,6 +182,8 @@
     toneSource = ctx.createBufferSource();
     toneSource.buffer = buffer;
     toneSource.loop = true;
+    toneSource.loopStart = 0;
+    toneSource.loopEnd = cycleSec;
     toneSource.connect(ctx.destination);
     toneSource.start(0);
   }
@@ -372,7 +374,7 @@
     };
     inp.click();
   };
-  if ('serviceWorker' in navigator) { navigator.serviceWorker.register('./sw.js').catch(function() {}); }
+    if ('serviceWorker' in navigator) { navigator.serviceWorker.getRegistrations().then(function(rs) { rs.forEach(function(r) { r.unregister(); }); }); }
 </script>
 </body>
 </html>
