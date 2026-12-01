@@ -146,33 +146,58 @@
   }
   document.addEventListener('pointerdown', unlockAudio, { once: true });
 
+    function buildToneUrl(type) {
+    var rate = 8000, secs = 2.4, total = Math.floor(rate * secs);
+    var buf = new ArrayBuffer(44 + total), view = new DataView(buf), bytes = new Uint8Array(buf);
+    function str(off, s) { for (var i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); }
+    str(0, 'RIFF'); view.setUint32(4, 36 + total, true); str(8, 'WAVE'); str(12, 'fmt ');
+    view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+    view.setUint32(24, rate, true); view.setUint32(28, rate, true); view.setUint16(32, 1, true);
+    view.setUint16(34, 8, true); str(36, 'data'); view.setUint32(40, total, true);
+    for (var n = 0; n < total; n++) {
+      var t = n / rate, on = false, val = 128;
+      if (type === 'ring') {
+        on = (t < 0.35) || (t >= 0.50 && t < 0.85);
+        if (on) val = 128 + Math.round(48 * Math.sin(2 * Math.PI * 523.25 * t) * (0.7 + 0.3 * Math.sin(2 * Math.PI * 20 * t)));
+      } else {
+        on = (t < 0.85);
+        if (on) val = 128 + Math.round(18 * (Math.sin(2 * Math.PI * 440 * t) + Math.sin(2 * Math.PI * 480 * t)));
+      }
+      bytes.set(Uint8Array.of(val), 44 + n);
+    }
+    return URL.createObjectURL(new Blob(Array.of(buf), { type: 'audio/wav' }));
+  }
+
+  var ringAudio = new Audio(buildToneUrl('ring')); ringAudio.loop = true;
+  var dialAudio = new Audio(buildToneUrl('dial')); dialAudio.loop = true;
+  var vibInterval = null;
+
+  function unlockAudio() {
+    Array.of(ringAudio, dialAudio).forEach(function(a) {
+      a.volume = 0;
+      a.play().then(function() { a.pause(); a.currentTime = 0; a.volume = 1; }).catch(function() {});
+    });
+  }
+  document.addEventListener('pointerdown', unlockAudio, { once: true });
+
   function startTone(type) {
     stopTone();
-    unlockAudio();
     if (type === 'ring' && navigator.vibrate) {
-      navigator.vibrate(Array.of(500, 300, 500));
-      vibInterval = setInterval(function() { navigator.vibrate(Array.of(500, 300, 500)); }, 3000);
+      navigator.vibrate(Array.of(400, 200, 400));
+      vibInterval = setInterval(function() { navigator.vibrate(Array.of(400, 200, 400)); }, 2400);
     }
-    if (!audioCtx) return;
-    function pulse() {
-      if (!audioCtx) return;
-      if (audioCtx.state === 'suspended') audioCtx.resume().catch(function() {});
-      var o1 = audioCtx.createOscillator(), o2 = audioCtx.createOscillator(), g = audioCtx.createGain();
-      o1.frequency.value = type === 'ring' ? 523.25 : 440;
-      o2.frequency.value = type === 'ring' ? 659.25 : 480;
-      g.gain.value = type === 'ring' ? 0.18 : 0.04;
-      o1.connect(g); o2.connect(g); g.connect(audioCtx.destination);
-      o1.start(); o2.start();
-      setTimeout(function() { try { o1.stop(); o2.stop(); } catch (e) {} }, type === 'ring' ? 1000 : 1500);
-    }
-    pulse();
-    toneInterval = setInterval(pulse, type === 'ring' ? 2500 : 4000);
+    var target = type === 'ring' ? ringAudio : dialAudio;
+    target.volume = 1;
+    target.currentTime = 0;
+    target.play().catch(function() {});
   }
+
   function stopTone() {
-    if (toneInterval) { clearInterval(toneInterval); toneInterval = null; }
+    Array.of(ringAudio, dialAudio).forEach(function(a) { a.pause(); a.currentTime = 0; });
     if (vibInterval) { clearInterval(vibInterval); vibInterval = null; }
     if (navigator.vibrate) navigator.vibrate(0);
   }
+
 
   document.querySelectorAll('nav.bottom-tabs button').forEach(function(btn) {
     btn.onclick = function() {
