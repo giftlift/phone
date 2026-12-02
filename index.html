@@ -261,13 +261,23 @@
   function mqttConnectPacket(clientId) { var body = Array.of(0, 4, 77, 81, 84, 84, 4, 2, 0, 60).concat(mqttEncodeStr(clientId)); return new Uint8Array(Array.of(0x10).concat(mqttRemainingLen(body.length), body)); }
   function mqttSubPacket(topic) { var body = Array.of(0, 1).concat(mqttEncodeStr(topic), Array.of(0)); return new Uint8Array(Array.of(0x82).concat(mqttRemainingLen(body.length), body)); }
   function mqttPubPacket(topic, payloadObj) { var body = mqttEncodeStr(topic).concat(Array.from(new TextEncoder().encode(JSON.stringify(payloadObj)))); return new Uint8Array(Array.of(0x30).concat(mqttRemainingLen(body.length), body)); }
+    var pingTimer = null;
   function connectSignaling() {
+    if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
     badge.textContent = 'Connecting...';
     mqttWs = new WebSocket('wss://broker.emqx.io:8084/mqtt', 'mqtt');
     mqttWs.binaryType = 'arraybuffer';
     mqttWs.onopen = function() {
       mqttWs.send(mqttConnectPacket(myId + '-' + Math.random().toString(36).slice(2, 6)));
-      setTimeout(function() { mqttWs.send(mqttSubPacket('directphone/v1/' + myId)); badge.textContent = 'Ready (Online)'; badge.style.background = '#14532d'; badge.style.color = '#86efac'; }, 300);
+      setTimeout(function() {
+        mqttWs.send(mqttSubPacket('directphone/v1/' + myId));
+        badge.textContent = 'Ready (Online)';
+        badge.style.background = '#14532d';
+        badge.style.color = '#86efac';
+      }, 300);
+      pingTimer = setInterval(function() {
+        if (mqttWs && mqttWs.readyState === 1) mqttWs.send(new Uint8Array(Array.of(0xc0, 0x00)));
+      }, 25000);
     };
     mqttWs.onmessage = function(ev) {
       var bytes = new Uint8Array(ev.data);
@@ -275,23 +285,39 @@
       var text = new TextDecoder().decode(bytes), jsonStart = text.indexOf('{'), jsonEnd = text.lastIndexOf('}');
       if (jsonStart !== -1 && jsonEnd > jsonStart) { try { handleSignal(JSON.parse(text.slice(jsonStart, jsonEnd + 1))); } catch (e) {} }
     };
-    mqttWs.onclose = function() { badge.textContent = 'Reconnecting...'; badge.style.background = '#78350f'; badge.style.color = '#fcd34d'; setTimeout(connectSignaling, 3000); };
+    mqttWs.onclose = function() {
+      if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+      badge.textContent = 'Reconnecting...';
+      badge.style.background = '#78350f';
+      badge.style.color = '#fcd34d';
+      setTimeout(connectSignaling, 3000);
+    };
   }
   connectSignaling();
+
   function sendSignal(targetId, data) {
     if (!mqttWs || mqttWs.readyState !== 1) return alert('Signaling not connected yet.');
     data.from = myId;
     mqttWs.send(mqttPubPacket('directphone/v1/' + targetId, data));
   }
+
   function createPeer(targetId) {
     remotePeerId = targetId;
     var stunHost = 'stun.' + 'l.google.' + 'com:19302';
     pc = new RTCPeerConnection({ iceServers: Array.of({ urls: 'stun:' + stunHost }) });
     if (localStream) localStream.getTracks().forEach(function(t) { pc.addTrack(t, localStream); });
-    pc.ontrack = function(ev) { document.getElementById('remoteVideo').srcObject = ev.streams.at(0); document.getElementById('callStatus').textContent = 'Connected (Direct P2P)'; stopTone(); };
-    pc.onicecandidate = function(ev) { if (ev.candidate) sendSignal(targetId, { type: 'ice', candidate: ev.candidate }); };
-    pc.onconnectionstatechange = function() { if (pc && (pc.connectionState === 'disconnected' || pc.connectionState === 'failed')) endCall(true); };
+    pc.ontrack = function(ev) {
+      document.getElementById('remoteVideo').srcObject = ev.streams.at(0);
+      document.getElementById('callStatus').textContent = 'Connected (Direct P2P)';
+    };
+    pc.onicecandidate = function(ev) {
+      if (ev.candidate) sendSignal(targetId, { type: 'ice', candidate: ev.candidate });
+    };
+    pc.onconnectionstatechange = function() {
+      if (pc && (pc.connectionState === 'disconnected' || pc.connectionState === 'failed')) endCall(true);
+    };
   }
+
   async function getMediaSafe(audioOnly) {
     try { return await navigator.mediaDevices.getUserMedia({ audio: true, video: !audioOnly }); }
     catch (e1) {
@@ -299,59 +325,92 @@
       catch (e2) { return null; }
     }
   }
+
+  var pendingAudioOnly = false;
   async function handleSignal(msg) {
-    if (msg.type === 'offer') {
-      if (pc || incomingOffer) return;
+    if (msg.type === 'ring') {
+      if (pc || incomingOffer || remotePeerId) return;
       incomingOffer = msg;
       var known = contacts.find(function(c) { return c.addr === msg.from; });
       document.getElementById('callerLabel').textContent = known ? known.name : msg.from;
       document.getElementById('callTypeLabel').textContent = msg.audioOnly ? 'Audio Call' : 'Video Call';
-      document.getElementById('ringOverlay').classList.add('active'); startTone('ring');
+      document.getElementById('ringOverlay').classList.add('active');
+      startTone('ring');
+    } else if (msg.type === 'accepted' && remotePeerId === msg.from) {
+      stopTone();
+      document.getElementById('callStatus').textContent = 'Connecting P2P...';
+      localStream = await getMediaSafe(pendingAudioOnly);
+      if (callCanceled) return endCall(true);
+      if (localStream) document.getElementById('localVideo').srcObject = localStream;
+      createPeer(msg.from);
+      var offer = await pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: !pendingAudioOnly });
+      await pc.setLocalDescription(offer);
+      sendSignal(msg.from, { type: 'offer', sdp: offer, audioOnly: pendingAudioOnly });
+    } else if (msg.type === 'offer' && remotePeerId === msg.from) {
+      localStream = await getMediaSafe(msg.audioOnly);
+      if (callCanceled) return endCall(true);
+      if (localStream) document.getElementById('localVideo').srcObject = localStream;
+      createPeer(msg.from);
+      await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+      var answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      sendSignal(msg.from, { type: 'answer', sdp: answer });
     } else if (msg.type === 'answer' && pc) {
       await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
     } else if (msg.type === 'ice' && pc && msg.candidate) {
       await pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(function() {});
     } else if (msg.type === 'hangup') {
-      if (incomingOffer && incomingOffer.from === msg.from) { logCall(msg.from, 'missed', incomingOffer.audioOnly); document.getElementById('ringOverlay').classList.remove('active'); incomingOffer = null; stopTone(); }
-      else { endCall(true); }
+      if (incomingOffer && incomingOffer.from === msg.from) {
+        logCall(msg.from, 'missed', incomingOffer.audioOnly);
+        document.getElementById('ringOverlay').classList.remove('active');
+        incomingOffer = null;
+        stopTone();
+      } else if (remotePeerId === msg.from) {
+        endCall(true);
+      }
     }
   }
+
   async function startCall(targetId, name, audioOnly) {
-    try {
-      callCanceled = false;
-      logCall(targetId, 'outgoing', audioOnly);
-      document.getElementById('activePeerName').textContent = name; document.getElementById('callStatus').textContent = 'Accessing mic/camera...';
-      document.getElementById('localVideo').style.display = audioOnly ? 'none' : 'block'; document.getElementById('audioAvatar').style.display = audioOnly ? 'flex' : 'none';
-      document.getElementById('callOverlay').classList.add('active'); await requestWakeLock();
-      localStream = await getMediaSafe(audioOnly);
-      if (callCanceled) return endCall(true);
-      if (localStream) document.getElementById('localVideo').srcObject = localStream;
-      createPeer(targetId);
-      var offer = await pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: !audioOnly });
-      await pc.setLocalDescription(offer);
-      document.getElementById('callStatus').textContent = 'Ringing peer...'; startTone('dial');
-      sendSignal(targetId, { type: 'offer', sdp: offer, audioOnly: audioOnly });
-    } catch (err) { alert('Call failed: ' + err.message); endCall(true); }
+    callCanceled = false;
+    remotePeerId = targetId;
+    pendingAudioOnly = audioOnly;
+    logCall(targetId, 'outgoing', audioOnly);
+    document.getElementById('activePeerName').textContent = name;
+    document.getElementById('callStatus').textContent = 'Ringing peer...';
+    document.getElementById('localVideo').style.display = audioOnly ? 'none' : 'block';
+    document.getElementById('audioAvatar').style.display = audioOnly ? 'flex' : 'none';
+    document.getElementById('callOverlay').classList.add('active');
+    await requestWakeLock();
+    startTone('dial');
+    sendSignal(targetId, { type: 'ring', audioOnly: audioOnly });
   }
+
   document.getElementById('acceptBtn').onclick = async function() {
-    try {
-      callCanceled = false;
-      stopTone(); document.getElementById('ringOverlay').classList.remove('active');
-      var offerMsg = incomingOffer; incomingOffer = null; logCall(offerMsg.from, 'incoming', offerMsg.audioOnly);
-      var known = contacts.find(function(c) { return c.addr === offerMsg.from; });
-      document.getElementById('activePeerName').textContent = known ? known.name : offerMsg.from; document.getElementById('callStatus').textContent = 'Connecting P2P...';
-      document.getElementById('localVideo').style.display = offerMsg.audioOnly ? 'none' : 'block'; document.getElementById('audioAvatar').style.display = offerMsg.audioOnly ? 'flex' : 'none';
-      document.getElementById('callOverlay').classList.add('active'); await requestWakeLock();
-      localStream = await getMediaSafe(offerMsg.audioOnly);
-      if (callCanceled) return endCall(true);
-      if (localStream) document.getElementById('localVideo').srcObject = localStream;
-      createPeer(offerMsg.from);
-      await pc.setRemoteDescription(new RTCSessionDescription(offerMsg.sdp));
-      var answer = await pc.createAnswer(); await pc.setLocalDescription(answer);
-      sendSignal(offerMsg.from, { type: 'answer', sdp: answer });
-    } catch (err) { alert('Answer failed: ' + err.message); endCall(true); }
+    callCanceled = false;
+    stopTone();
+    document.getElementById('ringOverlay').classList.remove('active');
+    var ringMsg = incomingOffer;
+    incomingOffer = null;
+    remotePeerId = ringMsg.from;
+    logCall(ringMsg.from, 'incoming', ringMsg.audioOnly);
+    var known = contacts.find(function(c) { return c.addr === ringMsg.from; });
+    document.getElementById('activePeerName').textContent = known ? known.name : ringMsg.from;
+    document.getElementById('callStatus').textContent = 'Connecting P2P...';
+    document.getElementById('localVideo').style.display = ringMsg.audioOnly ? 'none' : 'block';
+    document.getElementById('audioAvatar').style.display = ringMsg.audioOnly ? 'flex' : 'none';
+    document.getElementById('callOverlay').classList.add('active');
+    await requestWakeLock();
+    sendSignal(ringMsg.from, { type: 'accepted' });
   };
-  document.getElementById('rejectBtn').onclick = function() { stopTone(); if (incomingOffer) sendSignal(incomingOffer.from, { type: 'hangup' }); document.getElementById('ringOverlay').classList.remove('active'); incomingOffer = null; };
+
+  document.getElementById('rejectBtn').onclick = function() {
+    stopTone();
+    if (incomingOffer) sendSignal(incomingOffer.from, { type: 'hangup' });
+    document.getElementById('ringOverlay').classList.remove('active');
+    incomingOffer = null;
+  };
+
   async function endCall(skipNotify) {
     callCanceled = true;
     stopTone(); await releaseWakeLock();
