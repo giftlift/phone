@@ -301,13 +301,24 @@
     mqttWs.send(mqttPubPacket('directphone/v1/' + targetId, data));
   }
 
+    var iceQueue = Array.of();
+  function compactSdp(sdpObj) {
+    var lines = sdpObj.sdp.split('\r\n').filter(function(l) {
+      return !l.startsWith('a=extmap') && !l.startsWith('a=rtcp-fb') && !l.startsWith('a=fmtp');
+    });
+    return { type: sdpObj.type, sdp: lines.join('\r\n') };
+  }
+
   function createPeer(targetId) {
     remotePeerId = targetId;
+    iceQueue = Array.of();
     var stunHost = 'stun.' + 'l.google.' + 'com:19302';
     pc = new RTCPeerConnection({ iceServers: Array.of({ urls: 'stun:' + stunHost }) });
     if (localStream) localStream.getTracks().forEach(function(t) { pc.addTrack(t, localStream); });
     pc.ontrack = function(ev) {
-      document.getElementById('remoteVideo').srcObject = ev.streams.at(0);
+      var rem = document.getElementById('remoteVideo');
+      rem.srcObject = ev.streams.at(0);
+      rem.play().catch(function() {});
       document.getElementById('callStatus').textContent = 'Connected (Direct P2P)';
     };
     pc.onicecandidate = function(ev) {
@@ -316,6 +327,12 @@
     pc.onconnectionstatechange = function() {
       if (pc && (pc.connectionState === 'disconnected' || pc.connectionState === 'failed')) endCall(true);
     };
+  }
+
+  async function flushIce() {
+    while (iceQueue.length && pc && pc.remoteDescription) {
+      await pc.addIceCandidate(new RTCIceCandidate(iceQueue.shift())).catch(function() {});
+    }
   }
 
   async function getMediaSafe(audioOnly) {
@@ -345,20 +362,26 @@
       createPeer(msg.from);
       var offer = await pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: !pendingAudioOnly });
       await pc.setLocalDescription(offer);
-      sendSignal(msg.from, { type: 'offer', sdp: offer, audioOnly: pendingAudioOnly });
+      sendSignal(msg.from, { type: 'offer', sdp: compactSdp(offer), audioOnly: pendingAudioOnly });
     } else if (msg.type === 'offer' && remotePeerId === msg.from) {
       localStream = await getMediaSafe(msg.audioOnly);
       if (callCanceled) return endCall(true);
       if (localStream) document.getElementById('localVideo').srcObject = localStream;
       createPeer(msg.from);
       await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
+      await flushIce();
       var answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
-      sendSignal(msg.from, { type: 'answer', sdp: answer });
+      sendSignal(msg.from, { type: 'answer', sdp: compactSdp(answer) });
     } else if (msg.type === 'answer' && pc) {
       await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
-    } else if (msg.type === 'ice' && pc && msg.candidate) {
-      await pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(function() {});
+      await flushIce();
+    } else if (msg.type === 'ice' && msg.candidate) {
+      if (pc && pc.remoteDescription) {
+        await pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(function() {});
+      } else {
+        iceQueue.push(msg.candidate);
+      }
     } else if (msg.type === 'hangup') {
       if (incomingOffer && incomingOffer.from === msg.from) {
         logCall(msg.from, 'missed', incomingOffer.audioOnly);
@@ -370,6 +393,7 @@
       }
     }
   }
+
 
   async function startCall(targetId, name, audioOnly) {
     callCanceled = false;
