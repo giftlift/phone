@@ -169,21 +169,30 @@
     if (!ringPlayer.src) { ringPlayer.src = ringUri; ringPlayer.muted = true; ringPlayer.play().then(function() { ringPlayer.pause(); ringPlayer.muted = false; }).catch(function() {}); }
   }, { once: true });
 
+    var isRinging = false;
+  ringPlayer.onended = function() {
+    if (isRinging) {
+      ringPlayer.currentTime = 0;
+      ringPlayer.play().catch(function() {});
+    }
+  };
+
   function startTone(type) {
     stopTone();
+    isRinging = true;
     var isRing = (type === 'ring');
     if (isRing && navigator.vibrate) {
       navigator.vibrate(Array.of(500, 300, 500));
-      vibInterval = setInterval(function() { navigator.vibrate(Array.of(500, 300, 500)); }, 2500);
+      vibInterval = setInterval(function() { if (isRinging) navigator.vibrate(Array.of(500, 300, 500)); }, 2500);
     }
     ringPlayer.muted = false;
     ringPlayer.src = isRing ? ringUri : dialUri;
     ringPlayer.loop = true;
-    ringPlayer.load();
     ringPlayer.play().catch(function() {});
   }
 
   function stopTone() {
+    isRinging = false;
     if (vibInterval) { clearInterval(vibInterval); vibInterval = null; }
     if (navigator.vibrate) navigator.vibrate(0);
     ringPlayer.pause();
