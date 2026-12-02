@@ -159,9 +159,8 @@
       }
       v.setInt16(44 + i * 2, val * 32767, true);
     }
-    var bytes = new Uint8Array(buf), bin = '';
-    for (var j = 0; j < bytes.length; j += 4096) bin += String.fromCharCode.apply(null, bytes.subarray(j, j + 4096));
-    return 'data:audio/wav;base64,' + btoa(bin);
+        return URL.createObjectURL(new Blob(Array.of(buf), { type: 'audio/wav' }));
+
   }
 
   var ringUri = makeWav(true), dialUri = makeWav(false);
